@@ -185,10 +185,10 @@ Recommendation: keep `core/` free of Qt and fully unit-tested. Use a session-sco
   1. Mermaid diagrams. This is last because it is the library most likely to fail on the old browser engine (B2).
   2. Page view (page lines or real pages), page breaks (Ctrl+Enter), and dragging a page line.
   3. Smart Paste for tidy paste from web pages (Ctrl+Shift+V pastes raw).
-  4. Calendar with daily notes, note templates, and snippets.
+  4. ~~Calendar with daily notes~~ (dropped by the user, 2026-12-10), note templates, and snippets (in paper-pile "snippet" is another name for a template).
   5. Note embeds, folding, editor zoom, text alignment and colour, and comments. These names come from paper-pile's editor modules, so their behaviour must be confirmed.
   6. Tidy note (Shift+Alt+F), note colours, folder looks, gallery, and profiles.
-  7. Feature switches and a "minimal settings" mode.
+  7. Feature switches and a "minimal settings" mode. (paper-pile's switches were AI and Calendar, both gone here; paper-kite switches Diagrams and Smart Paste.)
   8. **Excluded (user decision 2026-12-09):** paper-pile's web mode (`--serve`, a browser on 127.0.0.1 with a token). It is not AI, so "all except AI" includes it. But it opens a port on a shared server, which the reviewers rejected (see *Alternatives Weighed*). Keep it out unless the user asks for it.
 
 * **Out-of-Scope Non-Goals:**
@@ -241,6 +241,7 @@ Recommendation: keep `core/` free of Qt and fully unit-tested. Use a session-sco
 13. **Measured during the build (2026-12-09, developer machine):** `PyQtWebEngine-Qt5==5.15.2` is **Chrome 83.0.4103.122**, not 87 (B2's assumption confirmed). The bundle targets `chrome83` with polyfills, as one classic script served by Python at `pk:/`. `file://` failed on a WSL drvfs mount, so no file URLs are used. Core code also passes its tests on Python 3.9.
 14. **Tier 1 is built** in this folder (see `README.md`, "Status"). `./run.sh --self-check` is the S0 server test for 2026-12-10: it reports Python, libraries, missing X11 system libraries, FTS5, fonts, web-file hashes and the editor engine.
 15. **Tier 2 is built** (2026-12-10, at the user's request "implement tier 2", before the S0 server check was reported back). All ten Tier 2 items are in; `README.md` "Status" lists them. No Python library was added; the bundle gained KaTeX 0.16.22 and @codemirror/autocomplete 6.20.4, proven on the measured Chrome 83 engine (`--self-check` renders math, a table and an export). Search uses an in-memory cache of the notes instead of FTS5 (no index file on NFS). Split view runs a second editor page; a note open on both sides is kept in step by relaying change sets through Python. Still to do for Tier 2's exit check: `--self-check` and a session on the target server.
+16. **Tier 3 is built** (2026-12-10). The user dropped the calendar and daily notes from Tier 3 before it started. Behaviour was checked against paper-pile's code first: page breaks `---/`, comments `%%…%%`, colour spans, `color:` note colours, folder looks, templates in `.template/`. Mermaid 11.17.2 runs on the measured Chrome 83 after esbuild lowering and two polyfills (`findLast`, `structuredClone`), so diagrams render rather than falling back to code. Page view and PDF share one layout (paginate.js); the Tier 3 window test checks that the PDF has as many pages as page view shows. No Python library was added (Smart Paste uses the standard `html.parser`). Still to do: `--self-check` and a session on the target server.
 
 ### Open questions the user must answer
 

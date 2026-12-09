@@ -13,9 +13,14 @@ mkdir -p "$work"
 cp -f "$here/package.json" "$here/package-lock.json" "$work/"
 rm -rf "$work/src" && cp -r "$here/src" "$work/src"
 cd "$work"
-npm ci --no-audit --no-fund --silent
+npm ci --no-audit --no-fund --loglevel=error
 npx esbuild src/index.js --bundle --format=iife --minify --target=chrome83 \
   --legal-comments=none --outfile="$out/editor.js"
+# the print page's layout script, and Mermaid (large: loaded only when a note has a diagram)
+npx esbuild src/print_entry.js --bundle --format=iife --minify --target=chrome83 \
+  --legal-comments=none --outfile="$out/print.js"
+npx esbuild src/mermaid_entry.js --bundle --format=iife --minify --target=chrome83 \
+  --legal-comments=none --log-level=error --outfile="$out/mermaid.js"
 # KaTeX styles and fonts (MIT; woff2 only: Chrome uses the first format it supports)
 rm -rf "$out/katex" && mkdir -p "$out/katex/fonts"
 cp node_modules/katex/dist/katex.min.css "$out/katex/katex.min.css"

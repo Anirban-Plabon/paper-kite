@@ -157,3 +157,91 @@ export function parseCallout(lineText) {
   }
   return null;
 }
+
+// ---- Tier 3 ----------------------------------------------------------------------------------
+
+/** A page break line: `---/` or an HTML page-break div (paper_kite/core/pages.py LINE). */
+export const BREAK_RE = /^ {0,3}(?:---\/|<div[ \t]+(?:style[ \t]*=[ \t]*(["'])[ \t]*(?:page-break-after[ \t]*:[ \t]*always|break-after[ \t]*:[ \t]*page)[ \t]*;?[ \t]*\1|class[ \t]*=[ \t]*(["'])[ \t]*page-break[ \t]*\2)[ \t]*>[ \t]*<\/div[ \t]*>)[ \t]*$/i;
+
+export const PageBreakExtension = {
+  defineNodes: [{ name: "PageBreak", block: true, style: tags.contentSeparator }],
+  parseBlock: [{
+    // top level, an empty line (or the start / end) above and below; never inside a paragraph
+    name: "PageBreak",
+    before: "HorizontalRule",
+    parse(cx, line) {
+      if (cx.depth > 1 || !BREAK_RE.test(line.text)) return false; // depth 1 = top level (the document)
+      if (cx.lineStart > 0) {
+        const before = cx.input.read(Math.max(0, cx.lineStart - 400), cx.lineStart - 1);
+        if (before.slice(before.lastIndexOf("\n") + 1).trim()) return false;
+      }
+      const next = cx.peekLine();
+      if (next && next.trim()) return false;
+      const from = cx.lineStart, to = cx.lineStart + line.text.length;
+      cx.nextLine();
+      cx.addElement(cx.elt("PageBreak", from, to));
+      return true;
+    },
+  }],
+};
+
+const EQ = 61, PCT = 37;
+
+/** `==highlight==` and `%%comment%%` (comments may hold a pin colour: `%%{red} text%%`). */
+export const MarksExtension = {
+  defineNodes: [
+    { name: "Highlight" }, { name: "HighlightMark", style: tags.processingInstruction },
+    { name: "NoteComment", style: tags.comment }, { name: "NoteCommentMark", style: tags.processingInstruction },
+  ],
+  parseInline: [{
+    name: "Highlight",
+    before: "Emphasis",
+    parse(cx, next, pos) {
+      if (next !== EQ || cx.char(pos + 1) !== EQ || cx.char(pos + 2) === EQ) return -1;
+      const first = cx.char(pos + 2);
+      if (first < 0 || first === 32 || first === NEWLINE) return -1;
+      for (let i = pos + 3; i < cx.end - 1; i++) {
+        const c = cx.char(i);
+        if (c === NEWLINE) return -1;
+        if (c === EQ && cx.char(i + 1) === EQ && cx.char(i - 1) !== 32 && cx.char(i + 2) !== EQ) {
+          return cx.addElement(cx.elt("Highlight", pos, i + 2, [
+            cx.elt("HighlightMark", pos, pos + 2), cx.elt("HighlightMark", i, i + 2)]));
+        }
+      }
+      return -1;
+    },
+  }, {
+    name: "NoteComment",
+    before: "Emphasis",
+    parse(cx, next, pos) {
+      if (next !== PCT || cx.char(pos + 1) !== PCT) return -1;
+      for (let i = pos + 2; i < cx.end - 1; i++) {
+        const c = cx.char(i);
+        if (c === NEWLINE) return -1;
+        if (c === PCT && cx.char(i + 1) === PCT) {
+          return cx.addElement(cx.elt("NoteComment", pos, i + 2, [
+            cx.elt("NoteCommentMark", pos, pos + 2), cx.elt("NoteCommentMark", i, i + 2)]));
+        }
+      }
+      return -1;
+    },
+  }],
+};
+
+/** `{red} words` -> { color: "red", body: "words" } (no mark: the default grey). */
+export function splitComment(inner) {
+  const m = /^\{(red|yellow|green)\}\s?/.exec(inner);
+  return m ? { color: m[1], body: inner.slice(m[0].length) } : { color: "", body: inner };
+}
+
+/** Text colours (paper_kite/core/notetext.py COLORS) and the span that writes one. */
+export const COLORS = { gray: "#787774", red: "#e03e3e", orange: "#d9730d", yellow: "#cb912f",
+  green: "#448361", blue: "#337ea9", purple: "#9065b0", pink: "#c14c8a" };
+export const COLOR_OPEN = /^<span style="color:\s*(#[0-9a-fA-F]{3,8}|[a-z]+)\s*;?">$/;
+export function colorValue(name) {
+  if (COLORS[name]) return COLORS[name];
+  return /^#[0-9a-fA-F]{3,8}$/.test(name) ? name : null;
+}
+
+/** `![[note]]` / `![[note#heading]]` alone on a line embeds another note. */
+export const EMBED_RE = /^\s*!\[\[([^\[\]\n]+)\]\]\s*$/;

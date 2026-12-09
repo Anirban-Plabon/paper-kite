@@ -15,7 +15,7 @@
   --pk-mono: "DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono", monospace;
   --pk-size: 15px; --pk-width: 44em;
   --pk-tag: #0f766e; --pk-tag-bg: rgba(15, 118, 110, 0.10); --pk-accent-rgb: 59, 130, 246;
-  --pk-hover: rgba(127, 127, 127, 0.12);
+  --pk-hover: rgba(127, 127, 127, 0.12); --pk-mark: rgba(255, 212, 0, 0.40); --pk-desk: #e8eaed;
   --pk-syn-keyword: #8250df; --pk-syn-string: #0a7f3f; --pk-syn-number: #b45309;
   --pk-syn-comment: #8b949e; --pk-syn-func: #1f6feb; --pk-syn-type: #bc4c00; --pk-syn-prop: #0e7490;
 }
@@ -198,3 +198,99 @@ html, body { margin: 0; height: 100%; background: var(--pk-bg); color: var(--pk-
 .cm-tooltip.pk-slash .cm-completionDetail { float: right; margin-left: 24px; color: var(--pk-muted); font-style: normal;
   font-family: var(--pk-mono); font-size: 12px; }
 .cm-tooltip.pk-slash .cm-completionMatchedText { text-decoration: none; font-weight: 650; }
+
+/* ---- Tier 3 ------------------------------------------------------------------------------ */
+
+/* highlight, underline, raw tags while editing */
+.pk-highlight { background: var(--pk-mark); border-radius: 3px; padding: 0 1px; }
+.pk-underline { text-decoration: underline; }
+.pk-tag-src { color: var(--pk-muted); font-size: 0.85em; }
+
+/* comments: hidden off the caret; one pin per line in the right margin */
+.pk-comment-src { color: var(--pk-muted); font-style: italic; }
+.pk-pin { display: inline-block; width: 9px; height: 9px; border-radius: 50%; margin-left: 8px; vertical-align: 1px;
+  cursor: pointer; box-shadow: 0 0 0 2px var(--pk-bg); }
+.pk-dot-gray { background: #9ca3af; } .pk-dot-red { background: #e03e3e; }
+.pk-dot-yellow { background: #e0a100; } .pk-dot-green { background: #2f9e62; }
+.pk-popup { position: fixed; z-index: 50; background: var(--pk-bg); color: var(--pk-text); border: 1px solid var(--pk-border);
+  border-radius: 12px; box-shadow: 0 8px 28px rgba(0, 0, 0, 0.16); padding: 10px; width: 300px;
+  font-family: var(--pk-font); font-size: 13px; }
+.pk-comment-row + .pk-comment-row { margin-top: 10px; padding-top: 10px; border-top: 1px solid var(--pk-border); }
+.pk-comment-text { width: 100%; box-sizing: border-box; resize: vertical; font-family: var(--pk-font); font-size: 13px;
+  border: 1px solid var(--pk-border); border-radius: 8px; padding: 6px 8px; background: var(--pk-bg); color: var(--pk-text); outline: none; }
+.pk-comment-text:focus { border-color: var(--pk-accent); }
+.pk-comment-buttons { display: flex; align-items: center; gap: 6px; margin-top: 8px; }
+.pk-comment-dots { display: flex; gap: 6px; flex: 1; }
+.pk-dot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid transparent; padding: 0; cursor: pointer; }
+.pk-dot.pk-dot-on { border-color: var(--pk-text); }
+.pk-btn { font-family: var(--pk-font); font-size: 12px; font-weight: 600; color: var(--pk-text); background: var(--pk-btn);
+  border: 1px solid var(--pk-btn-border); border-bottom-color: var(--pk-btn-edge); border-radius: 8px; padding: 3px 10px; cursor: pointer; }
+.pk-btn-primary { background: var(--pk-accent); color: #fff; border-color: var(--pk-accent); border-bottom-color: rgba(0, 0, 0, 0.25); }
+
+/* page breaks */
+.pk-break { position: relative; height: 1.6em; cursor: text; }
+.pk-break::before { content: ""; position: absolute; left: 0; right: 0; top: 50%; border-top: 1.5px dashed var(--pk-border); }
+.pk-break-label { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); background: var(--pk-bg);
+  color: var(--pk-muted); font-size: 11px; padding: 0 8px; letter-spacing: 0.02em; }
+.pk-break-hidden { height: 0; }
+#editor .cm-line.pk-break-src { color: var(--pk-muted); font-family: var(--pk-mono); font-size: 0.88em; }
+
+/* page view: page lines */
+.pk-pageline { position: relative; height: 22px; cursor: ns-resize; }
+.pk-pageline::before { content: ""; position: absolute; left: -24px; right: -24px; top: 50%; border-top: 1.5px dashed rgba(var(--pk-accent-rgb), 0.55); }
+.pk-page-label { position: absolute; right: 0; top: 50%; transform: translateY(-50%); background: var(--pk-bg);
+  color: var(--pk-accent); font-size: 11px; font-weight: 600; padding: 0 0 0 8px; }
+.pk-page-drop { position: absolute; left: 0; right: 0; height: 0; border-top: 2px solid var(--pk-accent); pointer-events: none; z-index: 5; }
+/* page view: real pages (sheets on a grey desk) */
+.pk-pages #editor .cm-scroller { background: var(--pk-desk); }
+.pk-pages #editor .cm-content { background: var(--pk-bg); max-width: 210mm; padding: 18mm 18mm 18mm; margin: 24px auto 40vh;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.14); }
+.pk-pagegap { position: relative; margin: 0 -18mm; cursor: ns-resize; }
+.pk-sheet-end { height: 18mm; background: var(--pk-bg); position: relative; }
+.pk-sheet-end span { position: absolute; right: 18mm; bottom: 6mm; font-size: 11px; color: var(--pk-muted); }
+.pk-desk { height: 24px; background: var(--pk-desk); }
+.pk-sheet-top { height: 18mm; background: var(--pk-bg); }
+.pk-pagegap .pk-page-label { top: auto; bottom: 4px; right: 18mm; transform: none; padding: 0; background: transparent; }
+
+/* diagrams and embeds */
+.pk-diagram { padding: 8px 0; text-align: center; overflow-x: auto; cursor: text; color: var(--pk-muted); font-size: 0.9em; }
+.pk-diagram svg { max-width: 100%; height: auto; }
+.pk-diagram-preview { border-top: 1px dashed var(--pk-border); opacity: 0.9; }
+.pk-diagram-error { color: #d64545; font-family: var(--pk-mono); white-space: pre-wrap; text-align: left; }
+.pk-embed { border: 1px solid var(--pk-border); border-left: 3px solid var(--pk-wiki); border-radius: 8px; padding: 6px 14px 4px;
+  margin: 4px 0; cursor: pointer; background: var(--pk-side); }
+.pk-embed-head { font-size: 0.8em; font-weight: 600; color: var(--pk-wiki); margin-bottom: 2px; }
+.pk-embed-body { font-size: 0.95em; }
+.pk-embed-body > :first-child { margin-top: 0; }
+.pk-embed-missing .pk-embed-body { color: var(--pk-muted); }
+.pk-embed-body img { max-width: 100%; }
+
+/* note colour on the properties box (paper-pile: the box is tinted) */
+.pk-props-gray { background: rgba(120, 119, 116, 0.10); }
+.pk-props-red { background: rgba(224, 62, 62, 0.10); border-color: rgba(224, 62, 62, 0.35); }
+.pk-props-yellow { background: rgba(203, 145, 47, 0.12); border-color: rgba(203, 145, 47, 0.40); }
+.pk-props-green { background: rgba(68, 131, 97, 0.12); border-color: rgba(68, 131, 97, 0.40); }
+
+/* alignment (code blocks are never aligned: rules 2026-11-28) */
+#editor .cm-line.pk-al-center { text-align: center; }
+#editor .cm-line.pk-al-right { text-align: right; }
+#editor .cm-line.pk-al-justify { text-align: justify; }
+
+/* folding: a chevron in the margin, quiet until the line is hovered */
+#editor .cm-foldGutter .cm-gutterElement { width: 18px; }
+.pk-fold { display: inline-block; width: 14px; height: 14px; margin-top: 0.35em; cursor: pointer; opacity: 0;
+  background: var(--pk-muted); -webkit-mask: center / 14px 14px no-repeat; }
+.pk-fold-open { -webkit-mask-image: url("icons/chevron-down.svg"); }
+.pk-fold-closed { -webkit-mask-image: url("icons/chevron-right.svg"); opacity: 1; }
+#editor .cm-gutterElement:hover .pk-fold, #editor .cm-editor:hover .pk-fold-open { opacity: 0.55; }
+#editor .cm-foldPlaceholder { background: var(--pk-code-bg); border: none; color: var(--pk-muted); border-radius: 4px; padding: 0 6px; }
+/* an embedded note is rendered HTML: give it the editor's own compact rhythm */
+.pk-embed-body h1, .pk-embed-body h2, .pk-embed-body h3, .pk-embed-body h4, .pk-embed-body h5, .pk-embed-body h6 {
+  font-weight: 650; line-height: 1.3; margin: 0.3em 0 0.2em; }
+.pk-embed-body h1 { font-size: 1.35em; } .pk-embed-body h2 { font-size: 1.2em; } .pk-embed-body h3 { font-size: 1.1em; }
+.pk-embed-body h4, .pk-embed-body h5, .pk-embed-body h6 { font-size: 1em; }
+.pk-embed-body p, .pk-embed-body ul, .pk-embed-body ol, .pk-embed-body blockquote, .pk-embed-body pre { margin: 0.3em 0; }
+.pk-embed-body pre { background: var(--pk-code-bg); border-radius: 6px; padding: 6px 10px; font-family: var(--pk-mono); font-size: 0.88em; }
+.pk-embed-body code { font-family: var(--pk-mono); font-size: 0.88em; background: var(--pk-code-bg); border-radius: 4px; padding: 1px 4px; }
+.pk-embed-body .wikilink { color: var(--pk-wiki); }
+.pk-pages #editor .cm-gutters { background: transparent; }

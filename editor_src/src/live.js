@@ -3,7 +3,8 @@
 import { Decoration, EditorView, ViewPlugin, WidgetType } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
 import { parseWikiLink } from "./wikilink.js";
-import { parseCallout } from "./syntax.js";
+import { parseCallout, splitComment, COLOR_OPEN, colorValue } from "./syntax.js";
+import { PinWidget } from "./comments.js";
 import { renderMath, texOf } from "./math.js";
 import { splitAlt } from "./render.js";
 import { env } from "./env.js";
@@ -183,6 +184,7 @@ function build(view, live) {
   const out = [];
   const atomic = []; // bullet + indent: the caret steps over them and Backspace removes them whole
   const add = (from, to, deco) => { if (from <= to) out.push(deco.range(from, to)); };
+  const pins = new Map(); // line start -> { color, count, at }
   const lineDeco = (pos, cls) => { const l = doc.lineAt(pos); out.push(lineClass(cls).range(l.from)); };
 
   for (const { from, to } of view.visibleRanges) {
@@ -223,6 +225,50 @@ function build(view, live) {
           if (live && !active) {
             add(nf, textFrom, hide);
             add(nt - 2, nt, hide);
+          }
+          return false;
+        }
+
+        if (name === "Highlight") {
+          add(nf, nt, markClass("pk-highlight"));
+          if (live && !touches(sel, nf, nt)) for (const m of node.node.getChildren("HighlightMark")) add(m.from, m.to, hide);
+          return false;
+        }
+
+        if (name === "NoteComment") {
+          const line = doc.lineAt(nf);
+          const c = splitComment(doc.sliceString(nf + 2, nt - 2));
+          const p = pins.get(line.from) || { color: c.color, count: 0, at: line.to };
+          p.count++;
+          if (!p.color) p.color = c.color;
+          pins.set(line.from, p);
+          if (live && !touches(sel, nf, nt)) add(nf, nt, hide);
+          else add(nf, nt, markClass("pk-comment-src"));
+          return false;
+        }
+
+        if (name === "HTMLTag") {
+          // <span style="color:..">words</span> and <u>words</u>: tags hidden off the caret
+          const tag = doc.sliceString(nf, nt);
+          const line = doc.lineAt(nf);
+          const rest = doc.sliceString(nt, line.to);
+          const cm = COLOR_OPEN.exec(tag);
+          const close = cm ? "</span>" : /^<u>$/i.test(tag) ? "</u>" : null;
+          if (close) {
+            const end = rest.toLowerCase().indexOf(close.toLowerCase());
+            if (end >= 0) {
+              const a = nt, b = nt + end;
+              const value = cm ? colorValue(cm[1]) : null;
+              if (cm && value) add(a, b, Decoration.mark({ attributes: { style: "color:" + value } }));
+              else if (!cm) add(a, b, markClass("pk-underline"));
+              if (live && !touches(sel, nf, b + close.length)) {
+                add(nf, nt, hide);
+                add(b, b + close.length, hide);
+              } else {
+                add(nf, nt, markClass("pk-tag-src"));
+                add(b, b + close.length, markClass("pk-tag-src"));
+              }
+            }
           }
           return false;
         }
@@ -370,6 +416,9 @@ function build(view, live) {
         }
       },
     });
+  }
+  for (const p of pins.values()) {
+    out.push(Decoration.widget({ widget: new PinWidget(p.color, p.count), side: 1 }).range(p.at));
   }
   return { decorations: Decoration.set(out, true), atomic: Decoration.set(atomic, true) };
 }

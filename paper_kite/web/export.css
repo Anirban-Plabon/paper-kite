@@ -47,3 +47,13 @@ img { max-width: 100%; border-radius: 6px; }
 .tok-keyword { color: #8250df; } .tok-string, .tok-string2 { color: #0a7f3f; } .tok-number, .tok-bool, .tok-atom { color: #b45309; }
 .tok-comment { color: #8b949e; font-style: italic; } .tok-typeName, .tok-className, .tok-namespace { color: #bc4c00; }
 .tok-propertyName { color: #0e7490; } .tok-variableName.tok-definition { color: #1f6feb; } .tok-meta { color: #6b7280; }
+/* Tier 3 */
+mark { background: rgba(255, 212, 0, 0.45); border-radius: 3px; padding: 0 1px; }
+.page-break { border-top: 1.5px dashed #d8dade; margin: 1.5em 0; }
+@media print { .page-break { border: none; page-break-after: always; break-after: page; margin: 0; } }
+.diagram { text-align: center; margin: 0.8em 0; page-break-inside: avoid; }
+.diagram svg { max-width: 100%; height: auto; }
+.mermaid-src { white-space: pre-wrap; font-family: "DejaVu Sans Mono", monospace; font-size: 0.85em; color: #6b7280; text-align: left; }
+.embed { border-left: 3px solid #7c3aed; padding: 2px 0 2px 14px; margin: 0.8em 0; }
+.embed-title { font-size: 0.8em; font-weight: 600; color: #7c3aed; }
+pre.code .cl { display: block; }

@@ -40,6 +40,32 @@ class Bridge(QObject):
     relayed = pyqtSignal(str, str)  # doc id, change set (JSON) for the other side of a split
     tagClicked = pyqtSignal(str)
     image_saver: Callable[[str, bytes, str], str] | None = None  # (doc id, bytes, name) -> link path
+    paster: Callable[[str, str], str] | None = None  # (html, text) -> JSON {md, own}
+    embedder: Callable[[str, str], str] | None = None  # (target, from doc) -> JSON {rel, title, text} or ""
+    alignChanged = pyqtSignal(str, str)  # doc id, JSON {note, blocks}
+    pageMoved = pyqtSignal(str, int, int, int)  # doc id, break line (0: none), page start line, target line
+
+    @pyqtSlot(str, str, result=str, name="smartPaste")
+    def on_smart_paste(self, html: str, text: str) -> str:
+        if self.paster is None:
+            return ""
+        try:
+            return self.paster(html, text)
+        except Exception as e:  # a paste must never break the editor
+            log.error("smart paste failed: %s", e)
+            return ""
+
+    @pyqtSlot(str, str, result=str, name="embedText")
+    def on_embed_text(self, target: str, from_id: str) -> str:
+        return self.embedder(target, from_id) if self.embedder else ""
+
+    @pyqtSlot(str, str, name="alignChange")
+    def on_align_change(self, doc_id: str, data: str) -> None:
+        self.alignChanged.emit(doc_id, data)
+
+    @pyqtSlot(str, int, int, int, name="movePage")
+    def on_move_page(self, doc_id: str, break_line: int, start: int, target: int) -> None:
+        self.pageMoved.emit(doc_id, break_line, start, target)
 
     @pyqtSlot(str, str, name="relay")
     def on_relay(self, doc_id: str, changes: str) -> None:
@@ -224,6 +250,17 @@ class EditorView(QWidget):
             fmt = menu.addMenu("Format")
             for f in self.formats:
                 fmt.addAction(f["label"], lambda i=f["id"]: self.call("format", i))
+            col = fmt.addMenu("Text colour")
+            for name in ("gray", "red", "orange", "yellow", "green", "blue", "purple", "pink"):
+                col.addAction(name.capitalize(), lambda n=name: self.call("color", n))
+            col.addSeparator()
+            col.addAction("No colour", lambda: self.call("color", ""))
+            al = fmt.addMenu("Align block")
+            for a in ("left", "center", "right", "justify"):
+                al.addAction(icons.icon("align-" + a), a.capitalize(), lambda x=a: self.call("alignBlock", x))
+            al.addSeparator()
+            al.addAction("As the note", lambda: self.call("alignBlock", "default"))
+            menu.addAction("Add comment", lambda: self.call("addComment"))
             ins = menu.addMenu("Insert")
             for b in self.blocks:
                 ins.addAction(b["label"], lambda i=b["id"]: self.call("insert", i))

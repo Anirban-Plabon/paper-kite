@@ -16,11 +16,20 @@ import { markdown, markdownLanguage } from "@codemirror/lang-markdown";
 import { searchKeymap, highlightSelectionMatches, openSearchPanel, search } from "@codemirror/search";
 import { tags as t } from "@lezer/highlight";
 import { WikiLinkExtension } from "./wikilink.js";
-import { TagExtension, MathExtension, FrontMatterExtension, FRONT_RE } from "./syntax.js";
+import {
+  TagExtension, MathExtension, FrontMatterExtension, PageBreakExtension, MarksExtension, FRONT_RE,
+} from "./syntax.js";
 import { codeLanguages } from "./languages.js";
 import { livePreview, linkClicks } from "./live.js";
 import { blockWidgets } from "./blocks.js";
-import { slashMenu, insertBlock, applyFormat, BLOCKS, FORMATS } from "./slash.js";
+import { slashMenu, insertBlock, applyFormat, applyColor, setTemplateHandler, BLOCKS, FORMATS } from "./slash.js";
+import { folding } from "./fold.js";
+import { applyZoom, zoomStep, renameZoom } from "./zoom.js";
+import { alignField, loadAlign, alignBlockAt, alignNoteTo, alignmentOf, alignAt } from "./align.js";
+import { pageField, setPages, Layouter } from "./pageview.js";
+import { addComment } from "./comments.js";
+import { cachedDiagram, renderDiagram, setDiagramTheme } from "./diagram.js";
+import { layoutPage } from "./paginate.js";
 import { renderDocument } from "./render.js";
 import { acceptCompletion } from "@codemirror/autocomplete";
 import { env } from "./env.js";
@@ -58,6 +67,12 @@ let view = null;
 let activeId = null;
 let liveMode = true;
 let lineNums = false;
+let rawPaste = false; // Ctrl+Shift+V: the next paste is not tidied
+const opts = { smartPaste: true, diagrams: true, pageView: null }; // pageView: { style, paper }
+const embeds = new Map(); // target -> { rel, title, text } | null (asked from Python)
+const layouter = new Layouter();
+let layoutTimer = null;
+const alignTimers = new Map();
 
 function bridgeCall(name, ...args) {
   const b = window.bridge;
@@ -133,6 +148,114 @@ async function saveImages(files, pos) {
   view.dispatch({ changes: { from: pos, insert: text }, selection: { anchor: pos + text.length }, userEvent: "input.paste" });
 }
 
+function zoom(v, step) {
+  if (activeId === null) return false;
+  const f = zoomStep(v, activeId, step);
+  bridgeCall("command", "zoomed:" + Math.round(f * 100));
+  return true;
+}
+
+function inCodeAt(state, pos) {
+  for (let n = syntaxTree(state).resolveInner(pos, -1); n; n = n.parent) {
+    if (/^(FencedCode|CodeBlock|InlineCode|CodeText)$/.test(n.name)) return true;
+  }
+  return false;
+}
+
+/** Smart Paste: HTML (or text with \( \) math) becomes markdown in Python (core/paste.py). */
+function smartPaste(e, v) {
+  const dt = e.clipboardData;
+  if (!dt || !window.bridge || !window.bridge.smartPaste) return false;
+  const html = dt.getData("text/html") || "";
+  const text = dt.getData("text/plain") || "";
+  if (!html && !/\\\(|\\\[/.test(text)) return false;
+  if (inCodeAt(v.state, v.state.selection.main.head)) return false;
+  e.preventDefault();
+  const id = activeId;
+  window.bridge.smartPaste(html, text, (res) => {
+    let r;
+    try { r = JSON.parse(res || "{}"); } catch (err) { r = {}; }
+    if (id !== activeId) return;
+    let md = typeof r.md === "string" ? r.md : text;
+    const sel = view.state.selection.main;
+    if (r.own) {
+      const line = view.state.doc.lineAt(sel.from);
+      if (view.state.doc.sliceString(line.from, sel.from).trim()) md = "\n\n" + md;
+      if (view.state.doc.sliceString(sel.to, line.to).trim()) md += "\n\n";
+    }
+    view.dispatch({ changes: { from: sel.from, to: sel.to, insert: md }, selection: { anchor: sel.from + md.length },
+      scrollIntoView: true, userEvent: "input.paste" });
+  });
+  return true;
+}
+
+function scheduleAlignSave(id, now) {
+  if (id === null) return;
+  const st = stateOf(id);
+  const v = st && st.field(alignField, false);
+  if (!now && (!v || (!v.note && !v.marks.length))) return;
+  clearTimeout(alignTimers.get(id));
+  alignTimers.set(id, setTimeout(() => {
+    alignTimers.delete(id);
+    const s2 = stateOf(id);
+    if (s2) bridgeCall("alignChange", id, JSON.stringify(alignmentOf(s2)));
+  }, now ? 50 : 1200));
+}
+
+function renderOpts(id, state, extra) {
+  return Object.assign({
+    resolveImage: (h) => env.resolveImage(h, id),
+    diagram: (code) => { const c = opts.diagrams ? cachedDiagram(code) : null; return c && c.svg ? c.svg : null; },
+    embed: (target) => {
+      const r = embeds.get(target);
+      return r ? { title: r.title, text: r.text, resolveImage: (h) => env.resolveImage(h, r.rel) } : null;
+    },
+    align: (pos) => alignAt(state, pos),
+  }, extra || {});
+}
+
+/** Page view: lay the shown note out (a moment after typing stops) and draw the page starts. */
+function scheduleLayout(delay) {
+  clearTimeout(layoutTimer);
+  layoutTimer = setTimeout(layout, delay === undefined ? 900 : delay);
+}
+
+function layout() {
+  if (!opts.pageView || activeId === null) return;
+  const id = activeId;
+  const st = view.state;
+  const html = renderDocument(st.doc.toString(), renderOpts(id, st, { lines: true })).html;
+  sinceDoc = st.doc;
+  sinceChanges = null;
+  layouter.run(html, opts.pageView.paper, (r) => {
+    if (!r || id !== activeId || !opts.pageView) return;
+    const doc = view.state.doc;
+    // the layout was for `st`; map its line starts through what was typed since
+    const starts = [];
+    for (const line of r.starts.slice(1)) {
+      if (line >= 1 && line <= st.doc.lines) {
+        let pos = st.doc.line(line).from;
+        if (st.doc !== doc) pos = mapSince(st, pos);
+        if (pos !== null) starts.push(pos);
+      }
+    }
+    view.dispatch({ effects: setPages.of({ style: opts.pageView.style, starts }) });
+    bridgeCall("command", "pages:" + r.pages);
+  });
+}
+
+// changes made while a layout runs, to map its result onto the current text
+let sinceDoc = null, sinceChanges = null;
+function mapSince(st, pos) {
+  if (sinceDoc !== st.doc || !sinceChanges || sinceChanges.length !== st.doc.length) return null;
+  const p = sinceChanges.mapPos(pos, -1);
+  return view.state.doc.lineAt(Math.min(p, view.state.doc.length)).from;
+}
+
+const pages = pageField({
+  move: (breakLine, startLine, target) => bridgeCall("movePage", activeId || "", breakLine, startLine, target),
+});
+
 function extensions(readonly) {
   return [
     EditorState.readOnly.of(!!readonly),
@@ -149,7 +272,11 @@ function extensions(readonly) {
     highlightSelectionMatches(),
     search({ top: true }),
     EditorView.lineWrapping,
-    markdown({ base: markdownLanguage, codeLanguages, extensions: [WikiLinkExtension, TagExtension, MathExtension, FrontMatterExtension] }),
+    markdown({ base: markdownLanguage, codeLanguages, extensions: [WikiLinkExtension, TagExtension, MathExtension,
+      FrontMatterExtension, PageBreakExtension, MarksExtension] }),
+    folding,
+    alignField,
+    pages,
     syntaxHighlighting(highlight),
     liveSlot.of(liveExtensions(liveMode)),
     lineSlot.of(lineNums ? lineNumbers() : []),
@@ -161,11 +288,16 @@ function extensions(readonly) {
     slashMenu,
     EditorView.domEventHandlers({
       paste(e, v) {
+        const raw = rawPaste;
+        rawPaste = false;
+        if (v.state.readOnly) return false;
         const files = imageFiles(e.clipboardData);
-        if (!files.length || v.state.readOnly) return false;
-        e.preventDefault();
-        saveImages(files, v.state.selection.main.head);
-        return true;
+        if (files.length) {
+          e.preventDefault();
+          saveImages(files, v.state.selection.main.head);
+          return true;
+        }
+        return raw || !opts.smartPaste ? false : smartPaste(e, v);
       },
       drop(e, v) {
         const files = imageFiles(e.dataTransfer);
@@ -178,6 +310,13 @@ function extensions(readonly) {
     }),
     keymap.of([
       { key: "Mod-e", run: forward("toggle-source") },
+      { key: "Mod-Enter", run: (v) => insertBlock(v, "pagebreak") },
+      { key: "Shift-Alt-f", run: forward("tidy") },
+      { key: "Mod-Shift-v", run: () => { rawPaste = true; setTimeout(() => { rawPaste = false; }, 1000); return false; } },
+      { key: "Mod-=", run: (v) => zoom(v, 1) },
+      { key: "Mod-+", run: (v) => zoom(v, 1) },
+      { key: "Mod--", run: (v) => zoom(v, -1) },
+      { key: "Mod-0", run: (v) => zoom(v, 0) },
       { key: "Mod-b", run: forward("toggle-files") },
       { key: "Mod-l", run: forward("toggle-side") },
       { key: "Mod-p", run: forward("palette") },
@@ -198,7 +337,13 @@ function extensions(readonly) {
           if (shared.has(activeId)) bridgeCall("relay", activeId, JSON.stringify(tr.changes.toJSON()));
         }
         if (local) schedule(activeId);
+        if (opts.pageView) scheduleLayout();
+        scheduleAlignSave(activeId);
       }
+      for (const tr of u.transactions) {
+        if (tr.effects.some((e) => e.is(alignBlockAt) || e.is(alignNoteTo))) scheduleAlignSave(activeId, true);
+      }
+      if (u.docChanged && sinceDoc !== null) sinceChanges = sinceChanges ? sinceChanges.compose(u.changes) : u.changes;
       if (u.docChanged || u.selectionSet || u.focusChanged) wake();
     }),
   ];
@@ -248,6 +393,19 @@ env.readonly = () => (view ? view.state.readOnly : false);
 env.openWiki = (target) => bridgeCall("openWikilink", target, activeId || "");
 env.openUrl = (href) => bridgeCall("openUrl", href);
 env.openTag = (tag) => bridgeCall("openTag", tag);
+env.pageView = () => !!opts.pageView;
+env.diagrams = () => opts.diagrams;
+env.embed = (target, callback) => {
+  if (embeds.has(target)) { callback(embeds.get(target)); return; }
+  if (!window.bridge || !window.bridge.embedText) { callback(null); return; }
+  window.bridge.embedText(target, activeId || "", (res) => {
+    let r = null;
+    try { r = res ? JSON.parse(res) : null; } catch (e) { r = null; }
+    embeds.set(target, r);
+    callback(r);
+  });
+};
+setTemplateHandler(() => bridgeCall("command", "template"));
 
 const PK = {
   init() {
@@ -265,8 +423,11 @@ const PK = {
     const entry = docs.get(id);
     activeId = id;
     view.setState(entry.state);
-    view.dispatch({ effects: [liveSlot.reconfigure(liveExtensions(liveMode)), lineSlot.reconfigure(lineNums ? lineNumbers() : [])] });
+    view.dispatch({ effects: [liveSlot.reconfigure(liveExtensions(liveMode)), lineSlot.reconfigure(lineNums ? lineNumbers() : []),
+      setPages.of(null)] });
+    applyZoom(view, id);
     view.dom.style.display = "";
+    if (opts.pageView) scheduleLayout(50);
     requestAnimationFrame(() => { view.scrollDOM.scrollTop = entry.scroll; view.focus(); });
     return true;
   },
@@ -343,6 +504,7 @@ const PK = {
     docs.set(newId, docs.get(oldId));
     docs.delete(oldId);
     if (shared.delete(oldId)) shared.add(newId);
+    renameZoom(oldId, newId);
     if (activeId === oldId) {
       activeId = newId;
       view.dispatch({ effects: liveSlot.reconfigure(liveExtensions(liveMode)) }); // images resolve from the new folder
@@ -373,6 +535,7 @@ const PK = {
     document.body.classList.toggle("pk-lines", lineNums);
   },
   setTheme(vars, dark) {
+    setDiagramTheme(dark);
     const root = document.documentElement;
     for (const k of Object.keys(vars)) root.style.setProperty("--pk-" + k, vars[k]);
     document.body.classList.toggle("pk-dark", !!dark);
@@ -430,6 +593,53 @@ const PK = {
       table: inTable,
     };
   },
+  /** Feature switches and page view: { smartPaste, diagrams, pageView: { style, paper } | null }. */
+  setOptions(o) {
+    const pv = JSON.stringify(opts.pageView), dg = opts.diagrams;
+    Object.assign(opts, o || {});
+    document.body.classList.toggle("pk-pages", !!(opts.pageView && opts.pageView.style === "pages"));
+    if (!view) return;
+    if (JSON.stringify(opts.pageView) !== pv || opts.diagrams !== dg) {
+      view.dispatch({ effects: [liveSlot.reconfigure(liveExtensions(liveMode)), setPages.of(null)] });
+      if (opts.pageView) scheduleLayout(50);
+      else bridgeCall("command", "pages:0");
+    }
+  },
+  /** The note's alignment from the store: { note, blocks }. */
+  setAlign(id, data) {
+    const st = stateOf(id);
+    if (!st) return;
+    const effects = loadAlign.of(data || { note: null, blocks: {} });
+    if (id === activeId) view.dispatch({ effects });
+    else docs.get(id).state = st.update({ effects }).state;
+  },
+  alignBlock(a) { view.dispatch({ effects: alignBlockAt.of({ pos: view.state.selection.main.head, align: a === "default" ? null : a }) }); },
+  alignNote(a) { view.dispatch({ effects: alignNoteTo.of(a) }); },
+  color(name) { view.focus(); return applyColor(view, name || ""); },
+  addComment() { return addComment(view); },
+  insertText(text) {
+    const sel = view.state.selection.main;
+    view.dispatch({ changes: { from: sel.from, to: sel.to, insert: text }, selection: { anchor: sel.from + text.length },
+      scrollIntoView: true, userEvent: "input" });
+    view.focus();
+    return true;
+  },
+  /** Forget cached embeds (a note changed on disk or was saved). */
+  dropEmbeds() { embeds.clear(); },
+  setEmbeds(map) { for (const k of Object.keys(map || {})) embeds.set(k, map[k]); },
+  /** Start drawing the note's diagrams for an export; returns how many are not drawn yet. */
+  prepareDiagrams(id) {
+    const st = stateOf(id);
+    if (!st || !opts.diagrams) return 0;
+    const re = /^```+\s*mermaid\s*\n([\s\S]*?)\n```/gim;
+    let m, missing = 0;
+    const text = st.doc.toString();
+    while ((m = re.exec(text))) {
+      if (!cachedDiagram(m[1])) { missing++; renderDiagram(m[1]); }
+    }
+    return missing;
+  },
+  zoom(step) { return zoom(view, step); },
   blocks() { return BLOCKS.map((b) => ({ id: b[0], label: b[1] })); },
   formats() { return FORMATS.map((f) => ({ id: f[0], label: f[1] })); },
   insert(id) { view.focus(); return insertBlock(view, id); },
@@ -438,9 +648,16 @@ const PK = {
   renderHtml(id) {
     const st = stateOf(id);
     if (!st) return null;
-    const r = renderDocument(st.doc.toString(), { resolveImage: (h) => env.resolveImage(h, id) });
+    const r = renderDocument(st.doc.toString(), renderOpts(id, st));
     const first = PK.outline(id)[0];
     return { html: r.html, math: r.math, title: first ? first.text : "" };
+  },
+  /** The print page (PDF, printing): the note on sheets of `paper`, laid out by print.js. */
+  printPage(id, paper) {
+    const st = stateOf(id);
+    if (!st) return null;
+    const r = renderDocument(st.doc.toString(), renderOpts(id, st, { lines: true }));
+    return layoutPage(r.html, paper || "A4", '<script src="print.js"></script>');
   },
   /** Test hook: number of elements matching a selector in the editor. */
   count(selector) { return document.querySelectorAll("#editor " + selector).length; },
@@ -466,6 +683,22 @@ const PK = {
     view.dispatch(view.state.update(view.state.replaceSelection(text), { userEvent: "input.type" }));
     return true;
   },
+  /** Test hook: paste HTML at the end of the note, as a paste from a web page would. */
+  pasteHtml(html, text) {
+    view.dispatch({ selection: { anchor: view.state.doc.length } });
+    const dt = new DataTransfer();
+    dt.setData("text/html", html);
+    dt.setData("text/plain", text || "");
+    view.contentDOM.dispatchEvent(new ClipboardEvent("paste", { clipboardData: dt, bubbles: true, cancelable: true }));
+    return true;
+  },
+  /** Test hook: how many page starts page view knows (page lines are drawn only near the screen). */
+  pageStarts() {
+    const v = view.state.field(pages, false);
+    return v ? v.starts.length : 0;
+  },
+  /** Test hook: the inline font-size the zoom put on the editor. */
+  zoomStyle() { return view.dom.style.fontSize; },
   /** Test hook: accept the open completion (slash menu) item. */
   acceptCompletion() { return acceptCompletion(view); },
   /** Test hook: type into cell (r, c) of the first drawn table, as a user would. */

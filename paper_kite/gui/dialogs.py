@@ -314,19 +314,29 @@ class TrashDialog(QDialog):
 
 
 class SettingsDialog(QDialog):
-    """Settings apply as soon as they change (as in paper-pile); there is no OK / Cancel."""
+    """Settings apply as soon as they change (as in paper-pile); there is no OK / Cancel.
+
+    With Minimal settings on (the default) only the essentials are listed; the search field on
+    top always finds every setting."""
 
     DEFAULT_FONT = "Default (Inter)"
 
-    def __init__(self, settings: Settings, on_change, on_vault, parent=None) -> None:
+    def __init__(self, settings: Settings, on_change, on_vault, parent=None, avatar=None) -> None:
         super().__init__(parent)
         self.setWindowTitle("Settings")
         self.settings = settings
         self.on_change = on_change
-        form = QFormLayout()
-        form.setHorizontalSpacing(16)
-        form.setVerticalSpacing(10)
-        form.setLabelAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+        self.avatar = avatar  # (choose(), remove(), has()) for the profile picture, or None
+        self.rows: list = []  # (label widget, field widget, essential, words)
+        self.form = QFormLayout()
+        self.form.setHorizontalSpacing(16)
+        self.form.setVerticalSpacing(10)
+        self.form.setLabelAlignment(Qt.AlignLeft | Qt.AlignVCenter)
+
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search settings")
+        self.search.setClearButtonEnabled(True)
+
         self.theme = QComboBox()
         self.theme.addItems(["Light", "Dark"])
         self.theme.setCurrentIndex(1 if settings.theme == "dark" else 0)
@@ -340,9 +350,9 @@ class SettingsDialog(QDialog):
         self.size.setRange(9, 32)
         self.size.setValue(settings.font_size)
         self.size.setSuffix(" px")
-        self.lines = QCheckBox("Show line numbers")
-        self.lines.setChecked(bool(settings.line_numbers))
-        vault_row = QHBoxLayout()
+        vault_box = QWidget()
+        vault_row = QHBoxLayout(vault_box)
+        vault_row.setContentsMargins(0, 0, 0, 0)
         path = settings.last_vault or "None"
         self.vault = QLabel()
         self.vault.setText(self.vault.fontMetrics().elidedText(path, Qt.ElideMiddle, 250))
@@ -355,11 +365,53 @@ class SettingsDialog(QDialog):
         vault_row.setSpacing(10)
         vault_row.addWidget(self.vault, 1)
         vault_row.addWidget(change)
-        form.addRow("Theme", self.theme)
-        form.addRow("Editor font", self.font)
-        form.addRow("Font size", self.size)
-        form.addRow("", self.lines)
-        form.addRow("Vault", vault_row)
+
+        self.diagrams = QCheckBox("Diagrams (Mermaid)")
+        self.diagrams.setChecked(settings.diagrams)
+        self.smart = QCheckBox("Smart Paste")
+        self.smart.setChecked(settings.smart_paste)
+        self.minimal = QCheckBox("Minimal settings")
+        self.minimal.setChecked(settings.minimal_settings)
+
+        self.lines = QCheckBox("Show line numbers")
+        self.lines.setChecked(bool(settings.line_numbers))
+        self.pages = QComboBox()
+        self.pages.addItems(["Off", "Page lines", "Real pages"])
+        self.pages.setCurrentIndex(("off", "lines", "pages").index(settings.page_view))
+        self.paper = QComboBox()
+        self.paper.addItems(["A4", "Letter"])
+        self.paper.setCurrentText(settings.paper)
+        self.name = QLineEdit(settings.profile_name)
+        self.name.setPlaceholderText("Your name")
+        pic_box = QWidget()
+        pic_row = QHBoxLayout(pic_box)
+        pic_row.setContentsMargins(0, 0, 0, 0)
+        pic_row.setSpacing(8)
+        choose = QPushButton("Choose…")
+        self.remove_pic = QPushButton("Remove")
+        pic_row.addWidget(choose)
+        pic_row.addWidget(self.remove_pic)
+        pic_row.addStretch(1)
+        if avatar:
+            choose.clicked.connect(lambda: (avatar[0](), self._sync_pic()))
+            self.remove_pic.clicked.connect(lambda: (avatar[1](), self._sync_pic()))
+        self._sync_pic()
+
+        self._row("Theme", self.theme, True, "dark light colour")
+        self._row("Editor font", self.font, True, "typeface")
+        self._row("Font size", self.size, True, "text zoom")
+        self._row("Vault", vault_box, True, "folder notes open")
+        self._row("Features", self.diagrams, True, "mermaid diagram")
+        self._row("", self.smart, True, "paste html web clipboard")
+        self._row("", self.minimal, True, "minimal essentials")
+        self._row("Editor", self.lines, False, "line numbers gutter")
+        self._row("Page view", self.pages, False, "pages print pdf sheets lines")
+        self._row("Paper", self.paper, False, "a4 letter print pdf size")
+        self._row("Profile", self.name, False, "name profile you")
+        self._row("Picture", pic_box, False, "avatar photo profile picture")
+        self.empty = QLabel("No setting matches.")
+        self.empty.setObjectName("muted")
+
         done = QPushButton("Done")
         done.setObjectName("primary")
         done.setDefault(True)
@@ -370,23 +422,142 @@ class SettingsDialog(QDialog):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(20, 18, 20, 16)
         lay.setSpacing(16)
-        lay.addLayout(form)
+        lay.addWidget(self.search)
+        lay.addLayout(self.form)
+        lay.addWidget(self.empty)
+        lay.addStretch(1)
         lay.addLayout(row)
-        self.setMinimumWidth(460)
-        self.theme.currentIndexChanged.connect(self._changed)
-        self.font.currentIndexChanged.connect(self._changed)
+        self.setMinimumWidth(480)
+        for w in (self.theme, self.font, self.pages, self.paper):
+            w.currentIndexChanged.connect(self._changed)
         self.size.valueChanged.connect(self._changed)
-        self.lines.toggled.connect(self._changed)
+        for c in (self.lines, self.diagrams, self.smart):
+            c.toggled.connect(self._changed)
+        self.minimal.toggled.connect(lambda _c: (self._changed(), self._filter()))
+        self.name.editingFinished.connect(self._changed)
+        self.search.textChanged.connect(lambda _t: self._filter())
+        self._filter()
+
+    def _row(self, label: str, field, essential: bool, words: str) -> None:
+        lab = QLabel(label)
+        self.form.addRow(lab, field)
+        self.rows.append((lab, field, essential, (label + " " + words + " " + getattr(field, "text", lambda: "")()).lower()))
+
+    def _filter(self) -> None:
+        q = self.search.text().strip().lower()
+        shown = 0
+        for lab, field, essential, words in self.rows:
+            ok = all(w in words for w in q.split()) if q else (essential or not self.minimal.isChecked())
+            lab.setVisible(ok)
+            field.setVisible(ok)
+            shown += ok
+        self.empty.setVisible(shown == 0)
+        self.adjustSize()
+
+    def _sync_pic(self) -> None:
+        self.remove_pic.setVisible(bool(self.avatar and self.avatar[2]()))
 
     def _changed(self, *_args) -> None:
-        self.settings.theme = "dark" if self.theme.currentIndex() == 1 else "light"
+        s = self.settings
+        s.theme = "dark" if self.theme.currentIndex() == 1 else "light"
         f = self.font.currentText()
-        self.settings.font_family = "" if f == self.DEFAULT_FONT else f
-        self.settings.font_size = self.size.value()
-        self.settings.line_numbers = self.lines.isChecked()
+        s.font_family = "" if f == self.DEFAULT_FONT else f
+        s.font_size = self.size.value()
+        s.line_numbers = self.lines.isChecked()
+        s.diagrams = self.diagrams.isChecked()
+        s.smart_paste = self.smart.isChecked()
+        s.minimal_settings = self.minimal.isChecked()
+        s.page_view = ("off", "lines", "pages")[self.pages.currentIndex()]
+        s.paper = self.paper.currentText()
+        s.profile_name = self.name.text().strip()
         self.on_change()
 
 
+class GalleryDialog(QDialog):
+    """Every image in the vault, newest first: where it is, how big, which notes show it."""
+
+    def __init__(self, images: list, vault_root, open_note, trash_image, parent=None) -> None:
+        super().__init__(parent)
+        from PyQt5.QtCore import QSize
+        from PyQt5.QtGui import QGuiApplication, QIcon, QPixmap
+
+        self.setWindowTitle("Gallery")
+        self.images = images
+        self.root = vault_root
+        self.open_note = open_note
+        self.trash_image = trash_image
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(16, 14, 16, 12)
+        lay.setSpacing(14)
+        self.grid = QListWidget()
+        self.grid.setViewMode(QListWidget.IconMode)
+        self.grid.setIconSize(QSize(128, 96))
+        self.grid.setGridSize(QSize(150, 132))
+        self.grid.setResizeMode(QListWidget.Adjust)
+        self.grid.setMovement(QListWidget.Static)
+        self.grid.setObjectName("gallery")
+        for img in images:
+            pm = QPixmap(str(self.root / img.rel))
+            item = QListWidgetItem(QIcon(pm.scaled(256, 192, Qt.KeepAspectRatio, Qt.SmoothTransformation)) if not pm.isNull()
+                                   else QIcon(), img.rel.rsplit("/", 1)[-1])
+            item.setData(Qt.UserRole, img)
+            item.setToolTip(img.rel)
+            self.grid.addItem(item)
+        side = QWidget()
+        side.setFixedWidth(250)
+        sl = QVBoxLayout(side)
+        sl.setContentsMargins(0, 0, 0, 0)
+        sl.setSpacing(8)
+        self.info = QLabel("No images in this vault yet. Paste or drop one into a note." if not images else "")
+        self.info.setWordWrap(True)
+        self.info.setTextFormat(Qt.PlainText)
+        self.users = QListWidget()
+        self.users.itemActivated.connect(lambda i: (self.accept(), open_note(i.data(Qt.UserRole))))
+        self.users.itemClicked.connect(lambda i: (self.accept(), open_note(i.data(Qt.UserRole))))
+        used = QLabel("Shown in")
+        used.setObjectName("muted")
+        copy = QPushButton("Copy path")
+        copy.clicked.connect(lambda: self._current() and QGuiApplication.clipboard().setText(self._current().rel))
+        trash = QPushButton("Move to trash")
+        trash.clicked.connect(self._trash)
+        close = QPushButton("Close")
+        close.setObjectName("primary")
+        close.clicked.connect(self.accept)
+        sl.addWidget(self.info)
+        sl.addWidget(used)
+        sl.addWidget(self.users, 1)
+        sl.addWidget(copy)
+        sl.addWidget(trash)
+        sl.addWidget(close)
+        lay.addWidget(self.grid, 1)
+        lay.addWidget(side)
+        self.grid.currentItemChanged.connect(lambda *_: self._show())
+        self.resize(900, 560)
+        if images:
+            self.grid.setCurrentRow(0)
+
+    def _current(self):
+        item = self.grid.currentItem()
+        return item.data(Qt.UserRole) if item else None
+
+    def _show(self) -> None:
+        img = self._current()
+        self.users.clear()
+        if not img:
+            return
+        self.info.setText(f"{img.rel}\n{_size(img.size)} · {when(img.mtime)}")
+        for rel in img.used_by:
+            it = QListWidgetItem(rel)
+            it.setData(Qt.UserRole, rel)
+            self.users.addItem(it)
+        if not img.used_by:
+            self.users.addItem("(no note shows it)")
+            self.users.item(0).setFlags(Qt.NoItemFlags)
+
+    def _trash(self) -> None:
+        img = self._current()
+        if img and self.trash_image(img.rel):
+            self.grid.takeItem(self.grid.currentRow())
 class RecoveryDialog(QDialog):
     """Shown at start when text from a previous run never reached its note."""
 

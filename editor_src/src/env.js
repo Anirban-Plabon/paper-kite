@@ -5,6 +5,10 @@ export const env = {
   openWiki: (target) => {},
   openUrl: (href) => {},
   openTag: (tag) => {},
+  pageView: () => false,
+  diagrams: () => true,
+  /** Ask Python for an embedded note: callback({ rel, title, text }) or callback(null). */
+  embed: (target, callback) => callback(null),
   /** A link destination in the note -> a URL the page can load, or "" (no network, so no web images). */
   resolveImage(href, id) {
     if (!href || /^[a-z][a-z0-9+.-]*:/i.test(href) || href.startsWith("/")) return "";

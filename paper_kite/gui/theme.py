@@ -38,6 +38,8 @@ LIGHT = {
     "banner_bg": "#fff4e5",
     "banner_border": "#f0c36d",
     "banner_fg": "#5c3b00",
+    "mark": "rgba(255, 212, 0, 0.40)",
+    "desk": "#e8eaed",
     "tag": "#0f766e",
     "tag_bg": "rgba(15, 118, 110, 0.10)",
     "syn_keyword": "#8250df", "syn_string": "#0a7f3f", "syn_number": "#b45309",
@@ -69,6 +71,8 @@ DARK = {
     "banner_bg": "#3a2e14",
     "banner_border": "#7a5c1e",
     "banner_fg": "#f1d9a0",
+    "mark": "rgba(255, 196, 0, 0.30)",
+    "desk": "#141517",
     "tag": "#5eead4",
     "tag_bg": "rgba(94, 234, 212, 0.12)",
     "syn_keyword": "#c792ea", "syn_string": "#a5d6a7", "syn_number": "#f0a35e",
@@ -84,7 +88,7 @@ def css_vars(theme: str, font_family: str, font_size: int) -> dict:
     """Variables for editor.css (each becomes --pk-<key>)."""
     t = tokens(theme)
     keys = ("bg", "text", "muted", "link", "wiki", "code_bg", "selection", "active_line", "border",
-            "accent", "accent_rgb", "btn", "btn_border", "btn_edge", "side", "faint", "hover", "tag", "tag_bg",
+            "accent", "accent_rgb", "btn", "btn_border", "btn_edge", "side", "faint", "hover", "tag", "tag_bg", "mark", "desk",
             "syn_keyword", "syn_string", "syn_number", "syn_comment", "syn_func", "syn_type", "syn_prop")
     out = {k.replace("_", "-"): t[k] for k in keys}
     out["size"] = f"{int(font_size)}px"
@@ -130,6 +134,9 @@ QPushButton#primary {{ background: {accent}; color: {on_accent}; border: 1px sol
 QPushButton#primary:hover {{ background: rgba({accent_rgb}, 0.9); }}
 QPushButton:disabled, QToolButton:disabled {{ color: {faint}; }}
 /* small icon buttons inside rows and tabs stay quiet until hovered */
+QToolButton#avatar {{ background: {btn}; color: {accent}; border: 1px solid {btn_border}; border-bottom-color: {btn_edge};
+  border-radius: 8px; font-weight: 700; font-size: 12px; padding: 0; }}
+QToolButton#avatar:hover {{ background: {btn_hover}; }}
 QToolButton#quiet {{ background: transparent; border: none; border-radius: 6px; padding: 2px; }}
 QToolButton#quiet:hover {{ background: {hover}; }}
 

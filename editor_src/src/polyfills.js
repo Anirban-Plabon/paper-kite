@@ -30,3 +30,17 @@ define(Array.prototype, "findLastIndex", function (fn, self) {
   for (let i = this.length - 1; i >= 0; i--) if (fn.call(self, this[i], i, this)) return i;
   return -1;
 });
+// used by Mermaid (Chrome 97 / 98 built-ins)
+function findLast(fn, self) {
+  for (let i = this.length - 1; i >= 0; i--) if (fn.call(self, this[i], i, this)) return this[i];
+  return undefined;
+}
+function findLastIndex(fn, self) {
+  for (let i = this.length - 1; i >= 0; i--) if (fn.call(self, this[i], i, this)) return i;
+  return -1;
+}
+define(Array.prototype, "findLast", findLast);
+define(Array.prototype, "findLastIndex", findLastIndex);
+if (typeof globalThis.structuredClone !== "function") {
+  globalThis.structuredClone = (v) => (v === undefined ? undefined : JSON.parse(JSON.stringify(v)));
+}

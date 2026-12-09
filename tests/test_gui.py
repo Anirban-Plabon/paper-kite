@@ -115,3 +115,52 @@ def test_tier2_scenarios(tmp_path):
         shutil.copytree(out_dir, os.environ["PAPER_KITE_KEEP_SHOTS"], dirs_exist_ok=True)
     assert out.returncode == 0, report
     assert "FAIL" not in out.stdout, report
+
+
+MARKS = """# Marks
+
+Some ==highlighted== text, a comment%%secret note%% and visible words, and
+<span style="color:red">red words</span> here.
+
+```mermaid
+graph TD
+  A[Start] --> B[End]
+```
+
+Before the break.
+
+---/
+
+After the break.
+
+![[Other]]
+
+## Sub heading
+
+> [!note] Note
+> inside
+"""
+
+
+@pytest.mark.skipif(os.environ.get("PAPER_KITE_SKIP_GUI") == "1", reason="GUI tests disabled")
+def test_tier3_scenarios(tmp_path):
+    vault = tmp_path / "vault"
+    (vault / ".template").mkdir(parents=True)
+    (vault / "zz").mkdir()
+    (vault / "aa").mkdir()
+    (vault / ".template" / "T.md").write_text("Template for {{title}}\n", encoding="utf-8")
+    (vault / "Marks.md").write_text(MARKS, encoding="utf-8")
+    (vault / "Other.md").write_text("# Other\n\nembedded words\n", encoding="utf-8")
+    long = "\n\n".join(f"Paragraph {i} with enough words to wrap a little on the page, " * 2 for i in range(1, 121))
+    (vault / "Long.md").write_text("# Long\n\n" + long + "\n", encoding="utf-8")
+    (vault / "Messy.md").write_text("#  Title  \nText   \n\n\n\n- a\n\n\n- b", encoding="utf-8")
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    env = dict(os.environ, QT_QPA_PLATFORM="offscreen")
+    out = subprocess.run([sys.executable, str(HERE / "gui_tier3.py"), str(vault), str(tmp_path / "home"), str(out_dir)],
+                         capture_output=True, text=True, timeout=300, env=env)
+    report = out.stdout + out.stderr[-3000:]
+    if os.environ.get("PAPER_KITE_KEEP_SHOTS"):
+        shutil.copytree(out_dir, os.environ["PAPER_KITE_KEEP_SHOTS"], dirs_exist_ok=True)
+    assert out.returncode == 0, report
+    assert "FAIL" not in out.stdout, report

@@ -8,7 +8,7 @@ It is a clean rewrite of paper-pile for a fixed environment: RHEL 8, Python 3.12
 a fixed list of Python libraries, a remote display and no GPU. The design and the feature tiers
 are in [`concepts_brief.md`](concepts_brief.md).
 
-## Status: Tier 1 and Tier 2 are built
+## Status: Tiers 1, 2 and 3 are built
 
 **Tier 1 — daily editor**
 
@@ -60,7 +60,40 @@ are in [`concepts_brief.md`](concepts_brief.md).
   Copy / Paste, Format and Insert. **Command palette** (**Ctrl+P**) runs any command by name.
 - Optional **line numbers** (Settings, or ⋯ → Line numbers).
 
-Tier 3 is listed in `concepts_brief.md`.
+**Tier 3 — extras** (calendar and daily notes were dropped by the user, 2026-12-10)
+
+- **Mermaid diagrams**: a ```` ```mermaid ```` code block is drawn as a diagram (the code shows,
+  with a preview below, while the caret is inside). The diagram library loads only when a note
+  has a diagram. Exported to HTML / PDF as pictures.
+- **Page breaks** (**Ctrl+Enter**, or `/` → Page break) are written `---/` on a line of their own.
+  **Page view** (⋯ → Page view, or the command palette): *Page lines* draws a dashed "Page N" line
+  where each PDF page starts; *Real pages* shows the note on sheets of paper. The layout is the
+  PDF's own, so the pages match the export exactly. Drag a page line to make the page start at
+  another line (it moves the break, or adds one).
+- **Smart Paste**: HTML from web pages, chat answers, Google Docs or Word is pasted as clean
+  markdown (headings, lists, tables, code with its language, math). **Ctrl+Shift+V** pastes raw.
+- **Templates** (also called snippets): notes in `<vault>/.template/` (shown in the file tree).
+  `/` → Template or ⋯ → Insert template puts one at the caret, with `{{title}}`, `{{date}}`,
+  `{{time}}` and `{{date:DD MMMM YYYY}}` filled in. Command palette → New template makes one.
+- **Embeds**: `![[Note]]` or `![[Note#Heading]]` alone on a line shows that note (or section)
+  inside this one; a click opens it.
+- **Folding**: the chevron beside a heading folds its section (Ctrl+Shift+[ / ]).
+- **Zoom**: Ctrl + mouse wheel, Ctrl+= / Ctrl+-, Ctrl+0 back to 100 % (per note, not saved).
+- **Alignment**: ⋯ → Align note, or right-click → Format → Align block. Kept outside the note
+  (Markdown has no alignment); code blocks stay left-aligned.
+- **Text colour**, `==highlight==` and underline: right-click → Format. Colour is written
+  `<span style="color:red">…</span>`, so other apps show it too.
+- **Comments**: right-click → Add comment writes `%%comment%%` after the selection. Off the caret it
+  is hidden and its line gets a pin in the margin; click the pin to edit, recolour or delete.
+  Comments are never exported.
+- **Tidy note** (**Shift+Alt+F**): one empty line between blocks, headings and rules written one
+  way, tables aligned — the note means the same; Ctrl+Z undoes it.
+- **Note colours** (⋯ → Note colour): `color: red` in the front matter tints the tab and the
+  properties box. **Folder looks**: right-click a folder for its colour, icon, and Pin to top.
+- **Gallery** (⋯ → Gallery): every image in the vault, which notes show it, copy path, move to trash.
+- **Profile**: your name and picture (Settings → Profile) on the ribbon's bottom button.
+- **Feature switches** in Settings: Diagrams and Smart Paste can be turned off. **Minimal
+  settings** (on by default) lists only the essentials; the search field always finds everything.
 
 ## Run
 
@@ -107,6 +140,11 @@ The log file is in `~/.local/state/paper-kite/log/` (path printed by `--self-che
 | Ctrl+F / Ctrl+H | Find / replace in the note |
 | Ctrl+, | Settings |
 | `/` | Slash menu |
+| Ctrl+Enter | Page break at the caret |
+| Shift+Alt+F | Tidy the note |
+| Ctrl+Shift+V | Paste without Smart Paste |
+| Ctrl + wheel, Ctrl+= / Ctrl+-, Ctrl+0 | Zoom the note's text / back to 100 % |
+| Ctrl+Shift+[ / Ctrl+Shift+] | Fold / unfold the section at the caret |
 | F2 / Del (file tree) | Rename / move to trash (Del works on several selected items) |
 
 Open vault has no shortcut any more (Ctrl+Shift+O is the outline, as in paper-pile): use the
@@ -118,9 +156,11 @@ library button at the bottom left, or Settings → Vault → Change….
 |---|---|
 | Your notes | the vault folder, as plain files |
 | Pasted / dropped images | `<vault>/.image/` |
+| Note templates | `<vault>/.template/` |
 | Deleted notes | `<vault>/.trash/` (same folder layout) |
 | Settings | `~/.config/paper-kite/settings.json` |
-| Open tabs, version history, recovery | `~/.local/share/paper-kite/vaults/<vault>-<id>/` |
+| Open tabs, version history, recovery, alignment and folder looks (`view.json`) | `~/.local/share/paper-kite/vaults/<vault>-<id>/` |
+| Profile picture | `~/.config/paper-kite/avatar.*` |
 | Log | `~/.local/state/paper-kite/log/paper-kite.log` |
 
 History and recovery are kept outside the vault on purpose: SQLite is not safe on NFS, and the
@@ -136,6 +176,9 @@ editor_src/build.sh          # CodeMirror 6 -> paper_kite/web/editor.js + BUILD_
 ```
 
 KaTeX (0.16.22) is bundled in the script; its CSS and woff2 fonts are copied to `web/katex/`.
+Two more scripts are built: `web/print.js` (lays the print page out on sheets) and
+`web/mermaid.js` (Mermaid 11.17.2, lowered to Chrome 83 with two extra polyfills; ~3.5 MB, loaded
+only when a note has a diagram).
 The bundle targets **Chrome 83**, the engine inside `PyQtWebEngine-Qt5==5.15.2` (measured, not
 assumed). esbuild lowers newer syntax; `editor_src/src/polyfills.js` adds missing built-ins
 (`Array.at`, `Object.hasOwn`, `String.replaceAll`, ...). No ES modules or chunks: one classic

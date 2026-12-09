@@ -7,8 +7,11 @@ import { Decoration, EditorView, WidgetType } from "@codemirror/view";
 import { syntaxTree } from "@codemirror/language";
 import { TableWidget } from "./table.js";
 import { renderMath, escapeHtml, texOf } from "./math.js";
-import { frontMatterPairs } from "./syntax.js";
+import { frontMatterPairs, EMBED_RE } from "./syntax.js";
 import { env } from "./env.js";
+import { fillDiagram } from "./diagram.js";
+import { renderDocument } from "./render.js";
+import { parseWikiLink } from "./wikilink.js";
 
 function revealOnClick(dom, view, offset) {
   dom.addEventListener("mousedown", (e) => {
@@ -34,13 +37,79 @@ class MathBlockWidget extends WidgetType {
   ignoreEvent() { return !this.preview; }
 }
 
+class PageBreakWidget extends WidgetType {
+  constructor(hidden) { super(); this.hidden = hidden; }
+  eq(o) { return o.hidden === this.hidden; }
+  toDOM(view) {
+    const d = document.createElement("div");
+    d.className = this.hidden ? "pk-break-hidden" : "pk-break";
+    if (!this.hidden) {
+      d.innerHTML = '<span class="pk-break-label">Page break</span>';
+      d.title = "Page break (---/). Click to edit; Ctrl+Enter adds one.";
+      revealOnClick(d, view, 0);
+    }
+    return d;
+  }
+  ignoreEvent() { return true; }
+}
+
+class DiagramWidget extends WidgetType {
+  constructor(code, preview) { super(); this.code = code; this.preview = preview; }
+  eq(o) { return o.code === this.code && o.preview === this.preview; }
+  toDOM(view) {
+    const d = document.createElement("div");
+    d.className = this.preview ? "pk-diagram pk-diagram-preview" : "pk-diagram";
+    fillDiagram(d, this.code, () => view.requestMeasure());
+    if (!this.preview) revealOnClick(d, view, 4);
+    return d;
+  }
+  ignoreEvent() { return !this.preview; }
+  get estimatedHeight() { return 200; }
+}
+
+/** `![[note]]` alone on a line: the other note's text, read-only. A click opens that note. */
+class EmbedWidget extends WidgetType {
+  constructor(target) { super(); this.target = target; }
+  eq(o) { return o.target === this.target; }
+  toDOM(view) {
+    const d = document.createElement("div");
+    d.className = "pk-embed";
+    const head = document.createElement("div");
+    head.className = "pk-embed-head";
+    head.textContent = this.target;
+    const body = document.createElement("div");
+    body.className = "pk-embed-body";
+    body.textContent = "…";
+    d.append(head, body);
+    env.embed(this.target, (res) => {
+      if (!res) {
+        body.textContent = "No note called “" + parseWikiLink(this.target).target + "”.";
+        d.classList.add("pk-embed-missing");
+      } else {
+        head.textContent = res.title;
+        body.innerHTML = renderDocument(res.text, { resolveImage: (h) => env.resolveImage(h, res.rel) }).html;
+      }
+      view.requestMeasure();
+    });
+    d.addEventListener("mousedown", (e) => {
+      if (e.button !== 0) return;
+      e.preventDefault();
+      env.openWiki(parseWikiLink(this.target).target);
+    });
+    return d;
+  }
+  ignoreEvent() { return true; }
+  get estimatedHeight() { return 120; }
+}
+
 class PropertiesWidget extends WidgetType {
   constructor(src) { super(); this.src = src; }
   eq(o) { return o.src === this.src; }
   toDOM(view) {
     const d = document.createElement("div");
-    d.className = "pk-props";
     const rows = frontMatterPairs(this.src);
+    const color = (rows.find((r) => r[0].toLowerCase() === "color") || [])[1];
+    d.className = "pk-props" + (/^(gray|red|yellow|green)$/i.test(color || "") ? " pk-props-" + color.toLowerCase() : "");
     d.innerHTML = rows.length
       ? rows.map(([k, v]) => '<div class="pk-prop"><span class="pk-prop-key">' + escapeHtml(k) +
           '</span><span class="pk-prop-val">' + escapeHtml(v) + "</span></div>").join("")
@@ -86,6 +155,28 @@ function build(state) {
           if (tex) out.push(Decoration.widget({ widget: new MathBlockWidget(tex, true), block: true, side: 1 }).range(doc.lineAt(to).to));
         } else if (doc.lineAt(from).from === from) {
           out.push(Decoration.replace({ widget: new MathBlockWidget(tex, false), block: true }).range(from, doc.lineAt(to).to));
+        }
+      } else if (n.name === "PageBreak") {
+        const line = doc.lineAt(from);
+        if (env.pageView()) out.push(Decoration.replace({ widget: new PageBreakWidget(true), block: true }).range(line.from, line.to));
+        else if (!touchesLines(state, from, to)) out.push(Decoration.replace({ widget: new PageBreakWidget(false), block: true }).range(line.from, line.to));
+        else out.push(Decoration.line({ class: "pk-break-src" }).range(line.from));
+      } else if (n.name === "FencedCode" && env.diagrams()) {
+        const info = n.node.getChild("CodeInfo");
+        if (info && /^mermaid$/i.test(doc.sliceString(info.from, info.to).trim())) {
+          const texts = n.node.getChildren("CodeText");
+          const code = texts.length ? doc.sliceString(texts[0].from, texts[texts.length - 1].to) : "";
+          if (touchesLines(state, from, to)) {
+            if (code.trim()) out.push(Decoration.widget({ widget: new DiagramWidget(code, true), block: true, side: 1 }).range(doc.lineAt(to).to));
+          } else if (doc.lineAt(from).from === from) {
+            out.push(Decoration.replace({ widget: new DiagramWidget(code, false), block: true }).range(from, doc.lineAt(to).to));
+          }
+        }
+      } else if (n.name === "Paragraph") {
+        const line = doc.lineAt(from);
+        const m = line.to >= to ? EMBED_RE.exec(line.text) : null;
+        if (m && !touchesLines(state, from, to)) {
+          out.push(Decoration.replace({ widget: new EmbedWidget(m[1].split("|")[0].trim()), block: true }).range(line.from, line.to));
         }
       } else if (n.name === "FrontMatter") {
         if (touchesLines(state, from, to)) {

@@ -25,6 +25,7 @@
     "esbuild": "0.24.2",
     "inter-ui": "4.1.1",
     "katex": "0.16.22",
-    "lucide-static": "1.49.0"
+    "lucide-static": "1.49.0",
+    "mermaid": "11.17.2"
   }
 }

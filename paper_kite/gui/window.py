@@ -6,11 +6,13 @@ from __future__ import annotations
 import time
 from pathlib import Path, PurePosixPath
 
-from PyQt5.QtCore import QByteArray, QDir, QEventLoop, QModelIndex, QSize, Qt, QTimer, QUrl
+import json
+
+from PyQt5.QtCore import QByteArray, QEventLoop, QModelIndex, QSize, Qt, QTimer, QUrl
 from PyQt5.QtGui import QColor, QDesktopServices, QGuiApplication, QKeySequence, QPalette
 from PyQt5.QtWidgets import (
-    QAction, QApplication, QFileDialog, QFileIconProvider, QFileSystemModel, QFrame, QHBoxLayout,
-    QLabel, QMainWindow, QMenu, QMessageBox, QSplitter, QStackedWidget, QVBoxLayout, QWidget,
+    QAction, QApplication, QFileDialog, QFrame, QHBoxLayout,
+    QLabel, QMainWindow, QMenu, QMessageBox, QSplitter, QStackedWidget, QToolButton, QVBoxLayout, QWidget,
 )
 
 from ..core.config import Paths, Session, Settings
@@ -21,28 +23,31 @@ from ..core.index import VaultIndex
 from ..core.links import rewrite_for_moves, wikilinks_to_markdown
 from ..core.notes import NoteStore, SaveResult
 from ..core.recovery import Recovery
+from ..core.gallery import list_images
+from ..core.notecolor import NOTE_COLORS, note_color, with_color
+from ..core.notetext import COLORS, embed_targets, section, strip_comments
+from ..core.pages import move_page_break
+from ..core.paste import needs_own_lines, smart_paste
+from ..core.profile import avatar_path, initials, remove_avatar, save_avatar
+from ..core.templates import list_templates, new_template, render_template
+from ..core.tidy import tidy
 from ..core.trash import list_trash, move_to_trash, restore
+from ..core.viewstate import FOLDER_COLORS, FOLDER_ICONS, ViewState
 from ..core.vault import Vault, VaultError, clean_name, is_note
 from ..logs import log
 from . import icons, scheme
 from .dialogs import (
-    CommandPalette, HistoryDialog, QuickSwitcher, RecoveryDialog, SettingsDialog, TrashDialog, ask_text,
+    CommandPalette, GalleryDialog, HistoryDialog, QuickSwitcher, RecoveryDialog, SettingsDialog, TrashDialog, ask_text,
 )
 from .export import PagePrinter, page_html, write_text
 from .panes import Pane, icon_button, quiet_button
 from .sidebar import SearchPanel, SidePane
 from .theme import css_vars, qss, tokens
 from .tree import VaultTree
+from .treemodel import IconProvider, VaultModel
 from .watcher import VaultWatcher
 
 SAFE_URL_SCHEMES = ("http", "https", "mailto", "ftp")
-
-
-class IconProvider(QFileIconProvider):
-    def icon(self, arg):  # noqa: D102
-        if isinstance(arg, QFileIconProvider.IconType):
-            return icons.icon("folder" if arg == QFileIconProvider.Folder else "note", role="muted")
-        return icons.icon("folder" if arg.isDir() else "note", role="muted")
 
 
 class MainWindow(QMainWindow):
@@ -55,6 +60,7 @@ class MainWindow(QMainWindow):
         self.store: NoteStore | None = None
         self.history: History | None = None
         self.index: VaultIndex | None = None
+        self.view_state: ViewState | None = None
         self.watcher: VaultWatcher | None = None
         self.problems: dict[str, str] = {}  # rel -> "conflict" | "missing" | "readonly"
         self.last_saved: dict[str, float] = {}
@@ -152,6 +158,14 @@ class MainWindow(QMainWindow):
         a("export_md", "Export as Markdown", lambda: self.export("md"), None, "markdown")
         a("print", "Print", lambda: self.export("print"), None, "print")
         a("line_numbers", "Line numbers", self.toggle_line_numbers, None, None, checkable=True)
+        a("tidy", "Tidy note", lambda: self.tidy_note(), "Shift+Alt+F", "tidy")
+        a("page_view", "Page view", self.cycle_page_view, None, "print")
+        a("template", "Insert template", lambda: self.insert_template(), None, "note")
+        a("new_template", "New template", self.create_template, None, "new-note")
+        a("gallery", "Gallery", self.open_gallery, None, "image")
+        a("zoom_in", "Zoom in", lambda: self.editor.call("zoom", 1), None)
+        a("zoom_out", "Zoom out", lambda: self.editor.call("zoom", -1), None)
+        a("zoom_reset", "Reset zoom", lambda: self.editor.call("zoom", 0), None)
         self.act_source.setChecked(not self.settings.live_preview)
         self.act_line_numbers.setChecked(self.settings.line_numbers)
 
@@ -173,6 +187,12 @@ class MainWindow(QMainWindow):
         rl.addStretch(1)
         for act in (self.act_vault, self.act_theme, self.act_settings):
             rl.addWidget(icon_button(act))
+        self.avatar = QToolButton()
+        self.avatar.setObjectName("avatar")
+        self.avatar.setFixedSize(32, 32)
+        self.avatar.setCursor(Qt.PointingHandCursor)
+        self.avatar.clicked.connect(self.open_settings)
+        rl.addWidget(self.avatar)
 
         # left: the file tree, or the search panel in its place
         self.files = QWidget()
@@ -197,16 +217,12 @@ class MainWindow(QMainWindow):
             hl.addWidget(b)
         fl.addWidget(head)
 
-        self.model = QFileSystemModel(self)
-        self.model.setIconProvider(IconProvider())
-        self.model.setNameFilters(["*.md", "*.txt", "*.MD", "*.TXT"])
-        self.model.setNameFilterDisables(False)
-        self.model.setFilter(QDir.AllDirs | QDir.Files | QDir.NoDotAndDotDot)
-        self.model.setReadOnly(True)
+        self.model = VaultModel(self)
+        self.model.fs.setIconProvider(IconProvider(self._folder_look))
         self.tree = VaultTree()
         self.tree.setModel(self.model)
         self.tree.rel_of = self._index_rel
-        self.tree.is_dir = self.model.isDir
+        self.tree.is_dir = self.model.is_dir
         for col in (1, 2, 3):
             self.tree.hideColumn(col)
         self.tree.setHeaderHidden(True)
@@ -268,11 +284,13 @@ class MainWindow(QMainWindow):
         bl.addWidget(self.split, 1)
         self.setCentralWidget(body)
 
+        self.status_pages = QLabel("")
         self.status_state = QLabel("")
         self.status_words = QLabel("")
         self.status_path = QLabel("")
         self.statusBar().setSizeGripEnabled(False)
         self.statusBar().addWidget(self.status_path, 1)
+        self.statusBar().addPermanentWidget(self.status_pages)
         self.statusBar().addPermanentWidget(self.status_words)
         self.statusBar().addPermanentWidget(self.status_state)
 
@@ -286,6 +304,10 @@ class MainWindow(QMainWindow):
         b.relayed.connect(lambda rel, cs, p=p: self._on_relay(p, rel, cs))
         b.tagClicked.connect(self.search_tag)
         b.image_saver = self._save_image
+        b.paster = self._smart_paste
+        b.embedder = self._embed_text
+        b.alignChanged.connect(self._align_changed)
+        b.pageMoved.connect(lambda rel, br, start, target, p=p: self._move_page(p, rel, br, start, target))
         p.editor.ready.connect(lambda p=p: self._editor_ready(p))
         p.tabs.currentChanged.connect(lambda i, p=p: self._tab_changed(p, i))
         p.tabs.tabMoved.connect(lambda *_: self._save_session())
@@ -302,6 +324,7 @@ class MainWindow(QMainWindow):
             p.editor.set_theme(css_vars(s.theme, s.font_family, s.font_size), s.theme == "dark")
             p.editor.set_live(s.live_preview)
             p.editor.set_line_numbers(s.line_numbers)
+            p.editor.call("setOptions", self._editor_options())
             p.retheme()
         return p
 
@@ -345,7 +368,7 @@ class MainWindow(QMainWindow):
                 act.setIcon(icons.icon(act.data()))
         for b in self.head_buttons:
             b.setIcon(icons.icon(b.property("iconName"), role="muted"))
-        self.model.setIconProvider(IconProvider())
+        self.model.fs.setIconProvider(IconProvider(self._folder_look))
         t = tokens(s.theme)
         pal = self.tree.palette()  # Qt paints the branch column of a selected row from the palette
         for group in (QPalette.Active, QPalette.Inactive):
@@ -359,6 +382,12 @@ class MainWindow(QMainWindow):
             p.editor.set_theme(css_vars(s.theme, s.font_family, s.font_size), dark)
             p.editor.set_live(s.live_preview)
             p.editor.set_line_numbers(s.line_numbers)
+            p.editor.call("setOptions", self._editor_options())
+            for rel in p.rels():
+                self._tab_color(rel)
+        self._update_avatar()
+        if not s.page_view or s.page_view == "off":
+            self.status_pages.setText("")
 
     def toggle_theme(self) -> None:
         self.settings.theme = "light" if self.settings.theme == "dark" else "dark"
@@ -385,10 +414,20 @@ class MainWindow(QMainWindow):
             self.apply_theme()
             self._save_settings()
 
-        SettingsDialog(self.settings, changed, self.choose_vault, self).exec_()
+        SettingsDialog(self.settings, changed, self.choose_vault, self,
+                       avatar=(self.choose_avatar, self.remove_avatar, lambda: avatar_path(self.paths.config) is not None)).exec_()
 
     def _js_command(self, name: str) -> None:
+        if name.startswith("zoomed:"):
+            self.statusBar().showMessage(f"Zoom {name.split(':', 1)[1]} %  (Ctrl+0 resets)", 3000)
+            return
+        if name.startswith("pages:"):
+            n = int(name.split(":", 1)[1] or 0)
+            self.status_pages.setText(f"{n} page{'s' if n != 1 else ''}" if n else "")
+            return
         handlers = {
+            "tidy": self.tidy_note,
+            "template": self.insert_template,
             "toggle-source": self.toggle_source,
             "toggle-files": self.toggle_files,
             "toggle-side": self.toggle_side,
@@ -490,10 +529,12 @@ class MainWindow(QMainWindow):
         self.history = History(vdir / "history.sqlite")
         self.store = NoteStore(vault, self.history, Recovery(vdir / "recovery"))
         self.index = VaultIndex(vault)
+        self.view_state = ViewState(vdir / "view.json")
+        self.model.set_pinned({str(vault.root / p) for p in self.view_state.pinned})
         scheme.set_vault(vault.root)
         self.session_file = vdir / "session.json"
-        self.model.setRootPath(str(vault.root))
-        self.tree.setRootIndex(self.model.index(str(vault.root)))
+        self.model.set_root(str(vault.root))
+        self.tree.setRootIndex(self.model.index_of(str(vault.root)))
         self.watcher = VaultWatcher(str(vault.root), self)
         self.watcher.changed.connect(self._on_disk_change)
         self.settings.remember_vault(vault.root)
@@ -537,7 +578,7 @@ class MainWindow(QMainWindow):
             self.watcher.stop()
         if self.history:
             self.history.close()
-        self.vault = self.store = self.history = self.watcher = self.index = None
+        self.vault = self.store = self.history = self.watcher = self.index = self.view_state = None
         scheme.set_vault(None)
         self.problems.clear()
 
@@ -619,7 +660,10 @@ class MainWindow(QMainWindow):
     def _add_tab(self, pane: Pane, rel: str, text: str, readonly: bool, activate: bool, then=None) -> None:
         background = not activate and pane.tabs.count() > 0
         pane.editor.call("open", rel, text, readonly, background)
+        if self.view_state:
+            pane.editor.call("setAlign", rel, self.view_state.alignment(rel))
         idx = pane.add_tab(rel)
+        self._tab_color(rel, text)
         if activate or pane.tabs.count() == 1:
             if pane.tabs.currentIndex() == idx:
                 self._tab_changed(pane, idx)
@@ -754,7 +798,23 @@ class MainWindow(QMainWindow):
             m.addAction(icons.icon("markdown"), "Export as Markdown…", lambda: self.export("md", pane))
             m.addAction(icons.icon("print"), "Print…", lambda: self.export("print", pane))
             m.addSeparator()
+            pv = m.addMenu(icons.icon("print"), "Page view")
+            for mode, label in (("off", "Off"), ("lines", "Page lines"), ("pages", "Real pages")):
+                a = pv.addAction(label, lambda x=mode: self.set_page_view(x))
+                a.setCheckable(True)
+                a.setChecked(self.settings.page_view == mode)
+            col = m.addMenu(icons.icon("palette"), "Note colour")
+            for c in ("",) + NOTE_COLORS:
+                col.addAction(icons.icon("note", color=COLORS[c]) if c else icons.icon("note", role="muted"),
+                              c.capitalize() if c else "None", lambda x=c: self.set_note_color(x, pane))
+            al = m.addMenu(icons.icon("align-left"), "Align note")
+            for a in ("left", "center", "right", "justify"):
+                al.addAction(icons.icon("align-" + a), a.capitalize(), lambda x=a: pane.editor.call("alignNote", x))
+            m.addAction(icons.icon("tidy"), "Tidy note\tShift+Alt+F", self.tidy_note)
+            m.addAction(icons.icon("note"), "Insert template…", self.insert_template)
+            m.addSeparator()
         m.addAction(icons.icon("untrash"), "Open trash…", self.open_trash)
+        m.addAction(icons.icon("image"), "Gallery…", self.open_gallery)
         m.addAction(self.act_line_numbers)
         b = pane.more_btn
         m.exec_(b.mapToGlobal(b.rect().bottomLeft()))
@@ -846,6 +906,9 @@ class MainWindow(QMainWindow):
                 self.last_saved[rel] = time.time()
                 if self.index:
                     self.index.update(rel, text)
+                self._tab_color(rel, text)
+                for p in self._visible_panes():
+                    p.editor.call("dropEmbeds")
                 if self.problems.get(rel) not in ("readonly",):
                     self.problems.pop(rel, None)
             elif result in (SaveResult.CONFLICT, SaveResult.MISSING):
@@ -1031,7 +1094,7 @@ class MainWindow(QMainWindow):
         if not self.vault or not index.isValid():
             return None
         try:
-            return self.vault.rel(self.model.filePath(index))
+            return self.vault.rel(self.model.file_path(index))
         except ValueError:
             return None
 
@@ -1040,12 +1103,12 @@ class MainWindow(QMainWindow):
         if not force and mods & (Qt.ControlModifier | Qt.ShiftModifier):
             return  # selecting several, not opening
         rel = self._index_rel(index)
-        if rel and not self.model.isDir(index) and is_note(rel):
+        if rel and not self.model.is_dir(index) and is_note(rel):
             self.open_note(rel)
 
     def _select_in_tree(self, rel: str) -> None:
         if self.vault and len(self.tree.selected_rels()) <= 1:
-            idx = self.model.index(str(self.vault.abs(rel)))
+            idx = self.model.index_of(str(self.vault.abs(rel)))
             if idx.isValid():
                 self.tree.setCurrentIndex(idx)
 
@@ -1080,6 +1143,20 @@ class MainWindow(QMainWindow):
             if is_note(rel) and not self.vault.abs(rel).is_dir():
                 m.addAction(icons.icon("split"), "Open on the other side", lambda: self.open_on_other_side(rel))
                 m.addAction(icons.icon("history"), "Version history…", lambda: self.show_history(rel))
+            if self.vault.abs(rel).is_dir() and self.view_state:
+                look = self.view_state.look(rel)
+                col = m.addMenu(icons.icon("palette"), "Folder colour")
+                for c in ("",) + FOLDER_COLORS:
+                    act = col.addAction(icons.icon("folder", color=COLORS[c]) if c else icons.icon("folder", role="muted"),
+                                        c.capitalize() if c else "None", lambda x=c: self._set_folder_look(rel, color=x))
+                    act.setCheckable(True)
+                    act.setChecked(look.get("color", "") == c)
+                ic = m.addMenu(icons.icon(look.get("icon", "folder")), "Folder icon")
+                for name in FOLDER_ICONS:
+                    ic.addAction(icons.icon(name), name.replace("-", " ").capitalize(), lambda x=name: self._set_folder_look(rel, icon=x))
+                pinned = rel in self.view_state.pinned
+                m.addAction(icons.icon("pin"), "Unpin from top" if pinned else "Pin to top", lambda: self._toggle_pin(rel))
+                m.addSeparator()
             m.addAction(icons.icon("rename"), "Rename…\tF2", lambda: self.rename(rel))
             m.addAction(icons.icon("trash"), "Move to trash\tDel", lambda: self.delete(rel))
         m.exec_(self.tree.viewport().mapToGlobal(pos))
@@ -1204,6 +1281,9 @@ class MainWindow(QMainWindow):
 
     def _follow_move(self, old: str, new: str) -> None:
         self.store.renamed(old, new)
+        if self.view_state:
+            self.view_state.renamed(old, new)
+            self.model.set_pinned({str(self.vault.root / p) for p in self.view_state.pinned})
         for p in self.panes:
             for t in p.rels():
                 if t == old or t.startswith(old + "/"):
@@ -1266,6 +1346,8 @@ class MainWindow(QMainWindow):
                             p.tabs.removeTab(p.index_of(t))
                             self.store.close(t)
                             self.problems.pop(t, None)
+                if self.view_state:
+                    self.view_state.removed(rel)
                 try:
                     where = move_to_trash(self.vault, rel)
                 except (OSError, VaultError) as e:
@@ -1366,7 +1448,7 @@ class MainWindow(QMainWindow):
                     return finish(False, "The note is not open.")
                 self.index.refresh()
                 try:
-                    write_text(path, wikilinks_to_markdown(text, rel, self.index.resolver))
+                    write_text(path, wikilinks_to_markdown(strip_comments(text), rel, self.index.resolver))
                 except OSError as e:
                     return finish(False, f"Could not write {path}: {e}")
                 finish(True)
@@ -1378,18 +1460,43 @@ class MainWindow(QMainWindow):
             if not isinstance(r, dict) or "html" not in r:
                 return finish(False, "The note could not be rendered.")
             title = r.get("title") or name
-            if kind == "html":
-                try:
-                    write_text(path, page_html(r["html"], title, bool(r.get("math")), standalone=True))
-                except OSError as e:
-                    return finish(False, f"Could not write {path}: {e}")
-                finish(True)
-            elif kind == "pdf":
-                self.printer.pdf(page_html(r["html"], title, bool(r.get("math")), standalone=False), path, finish)
-            elif kind == "print":
-                self._print(page_html(r["html"], title, bool(r.get("math")), standalone=False), finish)
+            try:
+                write_text(path, page_html(r["html"], title, bool(r.get("math")), standalone=True))
+            except OSError as e:
+                return finish(False, f"Could not write {path}: {e}")
+            finish(True)
 
-        pane.editor.call("renderHtml", rel, callback=rendered)
+        def printed(doc) -> None:
+            if not isinstance(doc, str):
+                return finish(False, "The note could not be rendered.")
+            if kind == "pdf":
+                self.printer.pdf(doc, path, finish, self.settings.paper)
+            else:
+                self._print(doc, finish)
+
+        def go() -> None:
+            if kind == "html":
+                pane.editor.call("renderHtml", rel, callback=rendered)
+            else:
+                pane.editor.call("printPage", rel, self.settings.paper, callback=printed)
+
+        self._prepare_export(pane, rel, go)
+
+    def _prepare_export(self, pane: Pane, rel: str, then, waited: int = 0) -> None:
+        """Before an export: hand the editor the embedded notes, and let it draw every diagram."""
+        def got_text(text) -> None:
+            if isinstance(text, str) and waited == 0:
+                pane.editor.call("setEmbeds", {t: self._embed_data(t, rel) for t in embed_targets(text)})
+
+            def check(missing) -> None:
+                if missing and waited < 15000:
+                    QTimer.singleShot(250, lambda: self._prepare_export(pane, rel, then, waited + 250))
+                else:
+                    then()
+
+            pane.editor.call("prepareDiagrams", rel, callback=check)
+
+        pane.editor.call("getText", rel, callback=got_text)
 
     def _print(self, doc: str, finish) -> None:
         try:
@@ -1398,6 +1505,11 @@ class MainWindow(QMainWindow):
             finish(False, f"Printing is not available on this system ({e}). Export as PDF instead.")
             return
         printer = QPrinter(QPrinter.HighResolution)
+        from PyQt5.QtGui import QPageLayout, QPageSize
+        from PyQt5.QtCore import QMarginsF
+
+        printer.setPageLayout(QPageLayout(QPageSize(QPageSize.Letter if self.settings.paper == "Letter" else QPageSize.A4),
+                                          QPageLayout.Portrait, QMarginsF(0, 0, 0, 0)))
         dlg = QPrintDialog(printer, self)
         if dlg.exec_() != QPrintDialog.Accepted:
             return
@@ -1457,7 +1569,8 @@ class MainWindow(QMainWindow):
 
         names = ["switcher", "search", "new_note", "new_folder", "outline", "side", "files", "source",
                  "line_numbers", "split", "history", "export_html", "export_pdf", "export_md", "print",
-                 "trash", "theme", "settings", "vault", "find", "close_tab"]
+                 "trash", "theme", "settings", "vault", "find", "close_tab", "tidy", "page_view", "template",
+                 "new_template", "gallery", "zoom_in", "zoom_out", "zoom_reset"]
         out = []
         for n in names:
             act = getattr(self, f"act_{n}")
@@ -1465,6 +1578,15 @@ class MainWindow(QMainWindow):
             if n == "side":
                 label = "Show / hide side pane (outline, backlinks, tags)"
             out.append((label, keys(act), act.trigger))
+        for mode, label in (("off", "Page view: off"), ("lines", "Page view: page lines"), ("pages", "Page view: real pages")):
+            out.append((label, "", lambda x=mode: self.set_page_view(x)))
+        if self._current_rel():
+            for c in ("",) + NOTE_COLORS:
+                out.append((f"Note colour: {c.capitalize() if c else 'none'}", "", lambda x=c: self.set_note_color(x)))
+            for a in ("left", "center", "right", "justify"):
+                out.append((f"Align note: {a}", "", lambda x=a: self.editor.call("alignNote", x)))
+            out.append(("Add comment", "", lambda: self.editor.call("addComment")))
+            out.append(("Page break", "Ctrl+Enter", lambda: self.editor.call("insert", "pagebreak")))
         out.append(("Show backlinks", "", lambda: (self.side.isHidden() and self.toggle_side(), self.side.show_tab("backlinks"))))
         out.append(("Show tags", "", lambda: (self.side.isHidden() and self.toggle_side(), self.side.show_tab("tags"))))
         if self._current_rel():
@@ -1477,6 +1599,235 @@ class MainWindow(QMainWindow):
         if dlg.exec_() and dlg.chosen:
             QTimer.singleShot(0, dlg.chosen)
 
+    # == Tier 3: page view, tidy, templates, colours, alignment, gallery, profile ================
+
+    def _editor_options(self) -> dict:
+        s = self.settings
+        pv = None if s.page_view == "off" else {"style": s.page_view, "paper": s.paper}
+        return {"smartPaste": s.smart_paste, "diagrams": s.diagrams, "pageView": pv}
+
+    def set_page_view(self, mode: str) -> None:
+        self.settings.page_view = mode
+        for p in self.panes:
+            p.editor.call("setOptions", self._editor_options())
+        if mode == "off":
+            self.status_pages.setText("")
+        self._save_settings()
+
+    def cycle_page_view(self) -> None:
+        order = ("off", "lines", "pages")
+        self.set_page_view(order[(order.index(self.settings.page_view) + 1) % 3])
+        names = {"off": "Page view off", "lines": "Page view: page lines", "pages": "Page view: real pages"}
+        self.statusBar().showMessage(names[self.settings.page_view], 4000)
+
+    def _move_page(self, pane: Pane, rel: str, break_line: int, start: int, target: int) -> None:
+        """A page line was dragged: move the page break (or add one for a page the layout made)."""
+        if break_line == 0 and target > start:
+            self.statusBar().showMessage("This page is already as full as it can be: drag it up, or add a page break below.", 6000)
+            return
+
+        def got(text) -> None:
+            if not isinstance(text, str):
+                return
+            new = move_page_break(text, break_line or None, target)
+            if new is None:
+                self.statusBar().showMessage("A page cannot start there (inside a list, quote or code).", 6000)
+                return
+            pane.editor.call("applyText", rel, new)
+
+        pane.editor.call("getText", rel, callback=got)
+
+    def _with_text(self, change, rel: str | None = None, pane: Pane | None = None, done_msg: str = "") -> None:
+        """Change the note's text through the editor (one edit, so Ctrl+Z undoes it)."""
+        pane = pane or self.pane
+        rel = rel or pane.current()
+        if not rel:
+            return
+
+        def got(text) -> None:
+            if not isinstance(text, str):
+                return
+            new = change(text)
+            if new is None or new == text:
+                if done_msg:
+                    self.statusBar().showMessage("Nothing to change", 3000)
+                return
+            pane.editor.call("applyText", rel, new)
+            if done_msg:
+                self.statusBar().showMessage(done_msg, 4000)
+
+        pane.editor.call("getText", rel, callback=got)
+
+    def tidy_note(self) -> None:
+        self._with_text(tidy, done_msg="Tidied the note (Ctrl+Z undoes it)")
+
+    def set_note_color(self, color: str, pane: Pane | None = None) -> None:
+        self._with_text(lambda t: with_color(t, color), pane=pane)
+
+    def _tab_color(self, rel: str, text: str | None = None) -> None:
+        if text is None:
+            note = self.store.open_notes.get(rel) if self.store else None
+            text = note.saved_text if note else ""
+        color = COLORS.get(note_color(text))
+        for p in self._visible_panes():
+            i = p.index_of(rel)
+            if i >= 0:
+                p.tabs.setTabIcon(i, icons.icon("note", color=color) if color else icons.icon("note", role="muted"))
+
+    def _align_changed(self, rel: str, data: str) -> None:
+        if not self.view_state:
+            return
+        try:
+            d = json.loads(data)
+        except ValueError:
+            return
+        self.view_state.set_alignment(rel, d.get("note"), d.get("blocks") or {})
+
+    def _smart_paste(self, html: str, text: str) -> str:
+        md = smart_paste(html, text)
+        return json.dumps({"md": md, "own": needs_own_lines(md)})
+
+    def _embed_data(self, target: str, from_rel: str) -> dict | None:
+        if not self.vault:
+            return None
+        name, _, heading = target.partition("#")
+        rel = self.vault.resolve_link(name, from_rel)
+        if rel is None or rel == from_rel:
+            return None
+        try:
+            text = read_note(self.vault.abs(rel))[0].replace("\r\n", "\n")
+        except OSError:
+            return None
+        if heading:
+            part = section(text, heading)
+            if part is None:
+                return None
+            text = part
+        title = PurePosixPath(rel).stem + (f" › {heading}" if heading else "")
+        return {"rel": rel, "title": title, "text": strip_comments(text)}
+
+    def _embed_text(self, target: str, from_rel: str) -> str:
+        d = self._embed_data(target, from_rel)
+        return json.dumps(d) if d else ""
+
+    def insert_template(self) -> None:
+        if not self.vault or not self._current_rel():
+            return
+        names = list_templates(self.vault)
+        if not names:
+            self.statusBar().showMessage("No templates yet: make one with New template (command palette).", 6000)
+            return
+        rel = self._current_rel()
+
+        def insert(t: str) -> None:
+            try:
+                text = read_note(self.vault.abs(t))[0].replace("\r\n", "\n")
+            except OSError as e:
+                QMessageBox.warning(self, "Template", str(e))
+                return
+            self.editor.call("insertText", render_template(text, PurePosixPath(rel).stem))
+
+        dlg = CommandPalette([(PurePosixPath(t).stem, "", lambda t=t: insert(t)) for t in names], self)
+        dlg.setWindowTitle("Insert template")
+        dlg.input.setPlaceholderText("Type a template name…")
+        if dlg.exec_() and dlg.chosen:
+            dlg.chosen()
+
+    def create_template(self) -> None:
+        if not self.vault:
+            return
+        name = ask_text(self, "New template", "Name of the new template:", "Template.md")
+        if name is None:
+            return
+        try:
+            rel = new_template(self.vault, name)
+        except (OSError, VaultError) as e:
+            QMessageBox.warning(self, "New template", str(e))
+            return
+        self.open_note(rel)
+        self.statusBar().showMessage("Templates live in .template/; {{date}}, {{time}} and {{title}} are filled in.", 8000)
+
+    def open_gallery(self) -> None:
+        if not self.vault or not self.index:
+            return
+        self._flush_quiet()
+        notes = self.index.refresh()
+        texts = {r: self.index.text(r) or "" for r in notes}
+
+        def trash_image(rel: str) -> bool:
+            try:
+                move_to_trash(self.vault, rel)
+            except (OSError, VaultError) as e:
+                QMessageBox.warning(self, "Gallery", str(e))
+                return False
+            return True
+
+        GalleryDialog(list_images(self.vault, texts), self.vault.root, self.open_note, trash_image, self).exec_()
+
+    def _folder_look(self, abs_path: str) -> dict:
+        if not self.vault or not self.view_state:
+            return {}
+        try:
+            return self.view_state.look(self.vault.rel(abs_path))
+        except ValueError:
+            return {}
+
+    def _set_folder_look(self, rel: str, color: str | None = None, icon: str | None = None) -> None:
+        self.view_state.set_look(rel, color=color, icon=icon)
+        self.model.fs.setIconProvider(IconProvider(self._folder_look))
+        self.tree.viewport().update()
+
+    def _toggle_pin(self, rel: str) -> None:
+        self.view_state.toggle_pin(rel)
+        self.model.set_pinned({str(self.vault.root / p) for p in self.view_state.pinned})
+
+    def choose_avatar(self) -> None:
+        path, _f = QFileDialog.getOpenFileName(self, "Profile picture", str(Path.home()),
+                                               "Pictures (*.png *.jpg *.jpeg *.gif *.webp *.bmp)")
+        if not path:
+            return
+        try:
+            save_avatar(self.paths.config, Path(path).read_bytes())
+        except (OSError, ValueError) as e:
+            QMessageBox.warning(self, "Profile picture", str(e))
+        self._update_avatar()
+
+    def remove_avatar(self) -> None:
+        remove_avatar(self.paths.config)
+        self._update_avatar()
+
+    def _update_avatar(self) -> None:
+        """The ribbon's profile button: the picture, else the initials, else a person icon."""
+        from PyQt5.QtGui import QIcon, QPainter, QPainterPath, QPixmap
+
+        name = self.settings.profile_name
+        pic = avatar_path(self.paths.config)
+        self.avatar.setToolTip(f"{name} — Settings" if name else "Your profile (Settings)")
+        self.avatar.setText("")
+        self.avatar.setIcon(QIcon())
+        if pic:
+            src = QPixmap(str(pic))
+            if not src.isNull():
+                size = 28
+                src = src.scaled(size * 2, size * 2, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+                pm = QPixmap(size * 2, size * 2)
+                pm.fill(Qt.transparent)
+                p = QPainter(pm)
+                p.setRenderHint(QPainter.Antialiasing)
+                clip = QPainterPath()
+                clip.addRoundedRect(0, 0, size * 2, size * 2, 12, 12)  # rounded square, as every button
+                p.setClipPath(clip)
+                p.drawPixmap((size * 2 - src.width()) // 2, (size * 2 - src.height()) // 2, src)
+                p.end()
+                self.avatar.setIcon(QIcon(pm))
+                self.avatar.setIconSize(QSize(size, size))
+                return
+        if initials(name):
+            self.avatar.setText(initials(name))
+        else:
+            self.avatar.setIcon(icons.icon("user", role="muted"))
+            self.avatar.setIconSize(QSize(18, 18))
+
     # == editor ready / settings / geometry ======================================================
 
     def _editor_ready(self, pane: Pane) -> None:
@@ -1484,6 +1835,7 @@ class MainWindow(QMainWindow):
         pane.editor.set_theme(css_vars(s.theme, s.font_family, s.font_size), s.theme == "dark")
         pane.editor.set_live(s.live_preview)
         pane.editor.set_line_numbers(s.line_numbers)
+        pane.editor.call("setOptions", self._editor_options())
 
     def _save_settings(self) -> None:
         try:

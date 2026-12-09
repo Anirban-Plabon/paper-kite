@@ -80,6 +80,7 @@ class PagePrinter(QObject):
         self._printer = None  # kept alive until printing finishes
 
     def _load(self, doc: str, then: Callable[[QWebEnginePage], None], fail: Callable[[str], None]) -> None:
+        """Load the page; once loaded, wait for its layout script (window.pkReady) if it has one."""
         self._cleanup()
         self.page = QWebEnginePage(QWebEngineProfile.defaultProfile(), self)
         self.url = scheme.put_page(doc)
@@ -95,7 +96,20 @@ class PagePrinter(QObject):
             if not ok:
                 fail("The page for printing did not load.")
                 return
-            QTimer.singleShot(SETTLE_MS, lambda: then(self.page))
+            QTimer.singleShot(SETTLE_MS, lambda: wait_ready(0))
+
+        def wait_ready(tries: int) -> None:
+            page = self.page
+            if page is None:
+                return
+
+            def got(r) -> None:
+                if r or tries > 80:  # laid out (or no layout script: plain HTML), or 20 s passed
+                    then(page)
+                else:
+                    QTimer.singleShot(250, lambda: wait_ready(tries + 1))
+
+            page.runJavaScript("!document.getElementById('pk-sheets') || window.pkReady === true", got)
 
         def timeout() -> None:
             if not state["done"]:
@@ -115,8 +129,10 @@ class PagePrinter(QObject):
             self.page.deleteLater()
             self.page = None
 
-    def pdf(self, doc: str, path: str, done: Callable[[bool, str], None]) -> None:
-        layout = QPageLayout(QPageSize(QPageSize.A4), QPageLayout.Portrait, QMarginsF(18, 18, 18, 18), QPageLayout.Millimeter)
+    def pdf(self, doc: str, path: str, done: Callable[[bool, str], None], paper: str = "A4") -> None:
+        # the sheets carry their own margins (paginate.js), so the PDF page has none
+        size = QPageSize(QPageSize.Letter if paper == "Letter" else QPageSize.A4)
+        layout = QPageLayout(size, QPageLayout.Portrait, QMarginsF(0, 0, 0, 0), QPageLayout.Millimeter)
 
         def go(page: QWebEnginePage) -> None:
             def finished(p: str, ok: bool) -> None:

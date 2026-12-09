@@ -47,6 +47,12 @@ class Settings:
     recent_vaults: list = field(default_factory=list)
     live_preview: bool = True
     line_numbers: bool = False
+    smart_paste: bool = True  # feature switches (Settings → Features)
+    diagrams: bool = True
+    minimal_settings: bool = True  # Settings lists only the essentials (search finds everything)
+    page_view: str = "off"  # "off" | "lines" | "pages"
+    paper: str = "A4"  # "A4" | "Letter"
+    profile_name: str = ""
     gpu: bool = False  # remote server default: software rendering
     window: dict = field(default_factory=dict)  # geometry / splitter sizes
 
@@ -60,6 +66,10 @@ class Settings:
         s = cls(**{k: v for k, v in raw.items() if k in known})
         if s.theme not in ("light", "dark"):
             s.theme = "light"
+        if s.page_view not in ("off", "lines", "pages"):
+            s.page_view = "off"
+        if s.paper not in ("A4", "Letter"):
+            s.paper = "A4"
         try:
             s.font_size = max(9, min(32, int(s.font_size)))
         except (TypeError, ValueError):

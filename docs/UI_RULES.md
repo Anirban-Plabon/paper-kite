@@ -41,7 +41,7 @@ paper-kite. Each rule names the paper-pile correction it comes from. "T1" = appl
 | Quote bar in the accent colour with rounded ends. | 2026-11-22 | T1 |
 | Inline code: a 6 px rounded rectangle, 6 px padding left / right, 2 px above / below — not a thin pill. | 2026-11-20 | T1 |
 | Callouts use their own colours, never the accent. | 2026-11-22 | T2 (plain / ok / warn / bad, as in paper-pile) |
-| Code blocks are always left-aligned, whatever the note's alignment. | 2026-11-28 | T2 (alignment) |
+| Code blocks are always left-aligned, whatever the note's alignment. | 2026-11-28 | T3 (align.js skips code, tables, math) |
 | Never vertical `margin` on editor lines (CodeMirror does not measure it; clicks drift). Use padding, and write line padding as `#editor .cm-line.<class>` or CodeMirror's own `.cm-line` padding wins. | paper-pile gotchas | T1 |
 
 ## 4. Calm (no noise, no idle work)
@@ -52,7 +52,7 @@ paper-kite. Each rule names the paper-pile correction it comes from. "T1" = appl
 | Switching tabs never flashes boxes or backgrounds; only text may fade. | 2026-11-28: "random boxes in the tab area while switching" | T1 (no tab animations) |
 | Theme switches do not animate. | paper-pile gotcha | T1 |
 | Nothing animates while the user is idle. The caret stops blinking after a few seconds of rest — on a remote display every blink is a repaint sent over the network. | P38.4 idle budget (caret blink ≈ 1.2 % CPU) | T1 |
-| Animate only opacity / transform, never a size the editor measures; durations from one token. | 2026-10-22 (P15 Motion) | T2: nothing animates (side pane, split, slash menu appear at once); T3 |
+| Animate only opacity / transform, never a size the editor measures; durations from one token. | 2026-10-22 (P15 Motion) | T2 / T3: nothing animates (page lines, popups, folds appear at once) |
 | A clean note changed outside the app reloads silently (no message); only a real conflict shows a banner. | 2026-10-14 (P2.5) | T1 |
 | Scrollbars: a thin rounded (not pill) thumb. | 2026-11-09 | T1 |
 
@@ -60,7 +60,9 @@ paper-kite. Each rule names the paper-pile correction it comes from. "T1" = appl
 | Interface text uses greyscale smoothing, not subpixel: coloured edges tinted whole words ("Ctrl+N" looked blue) and smear over remote displays. | paper-kite 2026-12-09 | T1 |
 
 | In split view the side without the focus keeps its open tab but drops the accent line, so one glance tells which side Ctrl+O, Ctrl+W, export act on. | paper-kite 2026-12-10 | T2 |
-| Popups in the page (slash menu) and in Qt (menus) share one shape: 12 px corners, 8 px rows, hover box. | 2026-10-17 "popups not rounded enough" | T2 |
+| Popups in the page (slash menu, comment popup) and in Qt (menus) share one shape: 12 px corners, 8 px rows, hover box. | 2026-10-17 "popups not rounded enough" | T2 / T3 |
+| The profile picture is a rounded square like every other ribbon button, not a circle. | 2026-10-17 "icon buttons are never circles" | T3 |
+| Page view and printing share one layout (paginate.js), so a page line is where the PDF page starts. | paper-pile PLAN §4.17 | T3 |
 
 ## 5. Words
 

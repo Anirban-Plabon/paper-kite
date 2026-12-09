@@ -41,6 +41,7 @@ NAMES = {
     "plus": "plus",
     "minus": "minus",
     "untrash": "archive-restore",
+    "tidy": "wand-sparkles",
     "live": "eye",
     "source": "code-xml",
     "dark": "moon",
