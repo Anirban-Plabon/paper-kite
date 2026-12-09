@@ -1,0 +1,200 @@
+/* paper-kite editor styles. Colours come from --pk-* variables that Python sets from
+   paper_kite/gui/theme.py, so Qt widgets and the editor share one set of tokens.
+   Target engine is Chrome 83: no :has(), no CSS nesting, no @layer, no container queries. */
+@font-face { font-family: "Inter"; font-weight: 400; font-style: normal; src: url("fonts/Inter-Regular.ttf"); }
+@font-face { font-family: "Inter"; font-weight: 400; font-style: italic; src: url("fonts/Inter-Italic.ttf"); }
+@font-face { font-family: "Inter"; font-weight: 500; font-style: normal; src: url("fonts/Inter-Medium.ttf"); }
+@font-face { font-family: "Inter"; font-weight: 600; font-style: normal; src: url("fonts/Inter-SemiBold.ttf"); }
+@font-face { font-family: "Inter"; font-weight: 700; font-style: normal; src: url("fonts/Inter-Bold.ttf"); }
+@font-face { font-family: "Inter"; font-weight: 700; font-style: italic; src: url("fonts/Inter-BoldItalic.ttf"); }
+:root {
+  --pk-bg: #ffffff; --pk-side: #f6f7f9; --pk-text: #1f2328; --pk-muted: #6b7280; --pk-link: #2563eb;
+  --pk-wiki: #7c3aed; --pk-code-bg: #f3f4f6; --pk-selection: #d3e3fd; --pk-active-line: rgba(0,0,0,0.025);
+  --pk-border: #d8dade; --pk-faint: #9ca3af; --pk-accent: #3b82f6; --pk-btn: #ffffff; --pk-btn-border: #dcdfe4; --pk-btn-edge: #c3c7ce;
+  --pk-font: "Inter", "Noto Sans", "DejaVu Sans", sans-serif;
+  --pk-mono: "DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono", monospace;
+  --pk-size: 15px; --pk-width: 44em;
+  --pk-tag: #0f766e; --pk-tag-bg: rgba(15, 118, 110, 0.10); --pk-accent-rgb: 59, 130, 246;
+  --pk-hover: rgba(127, 127, 127, 0.12);
+  --pk-syn-keyword: #8250df; --pk-syn-string: #0a7f3f; --pk-syn-number: #b45309;
+  --pk-syn-comment: #8b949e; --pk-syn-func: #1f6feb; --pk-syn-type: #bc4c00; --pk-syn-prop: #0e7490;
+}
+html, body { margin: 0; height: 100%; background: var(--pk-bg); color: var(--pk-text); }
+#editor { height: 100%; }
+/* #editor prefixes outrank CodeMirror's generated theme classes (.ͼ1 .cm-x) */
+#editor .cm-editor { height: 100%; font-family: var(--pk-font); font-size: var(--pk-size); }
+#editor .cm-editor.cm-focused { outline: none; }
+#editor .cm-scroller { line-height: 1.65; font-family: var(--pk-font); font-feature-settings: "cv11", "ss01";
+  -webkit-font-smoothing: antialiased; }
+#editor .cm-content { box-sizing: border-box; width: 100%; max-width: var(--pk-width); flex-grow: 0;
+  margin: 0 auto; padding: 28px 24px 40vh; caret-color: var(--pk-text); }
+#editor .cm-cursor { border-left-color: var(--pk-text); border-left-width: 2px; }
+#editor .cm-selectionBackground, #editor .cm-focused .cm-selectionBackground,
+#editor .cm-content ::selection { background: var(--pk-selection) !important; }
+#editor .cm-activeLine { background: var(--pk-active-line); }
+/* optional line numbers (Settings): quiet, no border, same background as the page */
+#editor .cm-gutters { background: var(--pk-bg); border: none; color: var(--pk-faint); }
+#editor .cm-lineNumbers .cm-gutterElement { padding: 0 10px 0 16px; font-size: 12px; font-family: var(--pk-mono);
+  font-variant-numeric: tabular-nums; }
+
+/* headings: padding written as #editor .cm-line.<class>, or CodeMirror's .cm-line padding wins;
+   never vertical margin on lines (CodeMirror does not measure margins) */
+.pk-h { font-weight: 650; line-height: 1.3; letter-spacing: -0.01em; }
+#editor .cm-line.pk-h1 { font-size: 1.85em; padding-top: 0.55em; padding-bottom: 0.1em; }
+#editor .cm-line.pk-h2 { font-size: 1.5em; padding-top: 0.5em; padding-bottom: 0.05em; }
+#editor .cm-line.pk-h3 { font-size: 1.25em; padding-top: 0.4em; }
+#editor .cm-line.pk-h4 { font-size: 1.1em; padding-top: 0.3em; }
+#editor .cm-line.pk-h5, #editor .cm-line.pk-h6 { font-size: 1em; color: var(--pk-muted); padding-top: 0.25em; }
+
+/* inline */
+.pk-strong { font-weight: 700; }
+.pk-em { font-style: italic; }
+.pk-strike { text-decoration: line-through; color: var(--pk-muted); }
+/* inline code: a 6 px rounded rectangle, 6 px left / right, 2 px above / below (not a thin pill) */
+.pk-code { font-family: var(--pk-mono); font-size: 0.88em; background: var(--pk-code-bg);
+  border-radius: 6px; padding: 2px 6px; }
+.pk-wikilink, .pk-wikilink * { color: var(--pk-wiki) !important; }
+.pk-link { color: var(--pk-link); }
+.pk-link, .pk-wikilink {  text-decoration: underline; text-decoration-color: transparent;
+  cursor: pointer; }
+.pk-link:hover, .pk-wikilink:hover { text-decoration-color: currentColor; }
+.pk-source .pk-link, .pk-source .pk-wikilink { cursor: text; }
+
+/* blocks */
+/* quote: an accent bar with rounded ends (a pseudo-element, so the ends can be rounded) */
+#editor .cm-line.pk-quote { position: relative; padding-left: 20px; color: var(--pk-muted); }
+#editor .cm-line.pk-quote::before { content: ""; position: absolute; left: 4px; top: 0; bottom: 0; width: 3px;
+  background: var(--pk-accent); }
+#editor .cm-line.pk-quote-first::before { top: 3px; border-top-left-radius: 2px; border-top-right-radius: 2px; }
+#editor .cm-line.pk-quote-last::before { bottom: 3px; border-bottom-left-radius: 2px; border-bottom-right-radius: 2px; }
+#editor .cm-line.pk-codeblock { font-family: var(--pk-mono); font-size: 0.88em; background: var(--pk-code-bg);
+  padding-left: 14px; padding-right: 14px; }
+.pk-codeblock-first { border-top-left-radius: 6px; border-top-right-radius: 6px; padding-top: 4px; }
+.pk-codeblock-last { border-bottom-left-radius: 6px; border-bottom-right-radius: 6px; padding-bottom: 4px; }
+.pk-fence { color: var(--pk-muted); font-size: 0.8em; }
+.pk-hr { display: inline-block; width: 100%; height: 0; border-top: 2px solid var(--pk-border);
+  vertical-align: middle; }
+/* bullets: CSS shapes in whole pixels (a glyph's roundness depends on the font). The widget
+   replaces the marker and its space; its width is the gap to the text. */
+.pk-bullet { display: inline-block; position: relative; width: 1.4em; height: 1em; vertical-align: -0.1em; }
+.pk-bullet::before { content: ""; position: absolute; left: 0.3em; top: 50%; width: 7px; height: 7px; margin-top: -3px;
+  box-sizing: border-box; border-radius: 50%; background: var(--pk-text); opacity: 0.75; }
+.pk-indent { display: inline-block; height: 1em; }
+.pk-bullet-2::before { background: transparent; border: 1.5px solid var(--pk-text); }
+.pk-bullet-3::before { width: 6px; height: 6px; border-radius: 1.5px; margin-top: -3px; }
+/* checkbox: 14 x 14 px, the tick drawn on the box's own 14-unit grid so it sits dead centre */
+.pk-task { -webkit-appearance: none; appearance: none; box-sizing: border-box; width: 14px; height: 14px;
+  margin: 0 0.5em 0 0.15em; vertical-align: -2px; cursor: pointer; border: 1.5px solid var(--pk-muted);
+  border-radius: 4px; background: var(--pk-bg) center / 14px 14px no-repeat; }
+.pk-task:hover { border-color: var(--pk-accent); }
+.pk-task:checked { background-color: var(--pk-accent); border-color: var(--pk-accent);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='-1.5 -1.5 14 14' fill='none' stroke='white' stroke-width='1.8' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2.6 5.6 4.7 7.7 8.6 3.6'/%3E%3C/svg%3E"); }
+.pk-task:focus { outline: none; }
+.pk-task-done { color: var(--pk-muted); text-decoration: line-through; }
+
+/* search panel: raised buttons like the Qt window */
+.cm-panels { background: var(--pk-side); color: var(--pk-text); border-color: var(--pk-border) !important; }
+.cm-panel.cm-search { padding: 6px 10px; font-family: var(--pk-font); font-size: 13px; }
+.cm-panel.cm-search input[type=text], .cm-textfield { background: var(--pk-bg); color: var(--pk-text);
+  border: 1px solid var(--pk-border); border-radius: 8px; padding: 4px 8px; font-family: var(--pk-font); outline: none; }
+.cm-textfield:focus { border-color: var(--pk-accent); }
+.cm-button { background: var(--pk-btn) !important; background-image: none !important;
+  border: 1px solid var(--pk-btn-border) !important; border-bottom-color: var(--pk-btn-edge) !important;
+  border-radius: 8px !important; color: var(--pk-text) !important; font-family: var(--pk-font); font-weight: 600;
+  padding: 3px 12px !important; }
+.cm-button:active { border-top-color: var(--pk-btn-edge) !important; border-bottom-color: var(--pk-btn-border) !important; }
+.cm-searchMatch { background: rgba(255, 196, 0, 0.35); }
+.cm-searchMatch-selected { background: rgba(255, 140, 0, 0.55); }
+.cm-selectionMatch { background: rgba(120, 160, 255, 0.18); }
+
+/* the caret rests after a few seconds without input (index.js wake()): no idle repaints */
+.pk-rest .cm-cursorLayer { animation: none !important; }
+
+/* thin rounded scrollbar (Chrome 83 honours ::-webkit-scrollbar) */
+#editor .cm-scroller::-webkit-scrollbar { width: 10px; height: 10px; }
+#editor .cm-scroller::-webkit-scrollbar-thumb { background: rgba(127, 127, 127, 0.35); border-radius: 5px;
+  border: 2px solid transparent; background-clip: padding-box; }
+#editor .cm-scroller::-webkit-scrollbar-thumb:hover { background-color: rgba(127, 127, 127, 0.55); }
+#editor .cm-scroller::-webkit-scrollbar-track { background: transparent; }
+
+/* ---- Tier 2 ------------------------------------------------------------------------------ */
+
+/* tags: a small chip (4 px corners, like other inline bits) */
+.pk-tag { color: var(--pk-tag); background: var(--pk-tag-bg); border-radius: 4px; padding: 1px 5px; cursor: pointer; }
+.pk-source .pk-tag { cursor: text; }
+
+/* math: KaTeX keeps the text colour; source while editing is monospace */
+.pk-math .katex { font-size: 1.05em; }
+.pk-math-display { display: inline-block; max-width: 100%; overflow-x: auto; vertical-align: middle; }
+.pk-math-src, #editor .cm-line.pk-math-src { font-family: var(--pk-mono); font-size: 0.9em; }
+.pk-math-block { padding: 6px 0; text-align: center; overflow-x: auto; cursor: text; }
+.pk-math-block .katex-display { margin: 0; }
+.pk-math-preview { opacity: 0.85; border-top: 1px dashed var(--pk-border); margin-top: 0; }
+.pk-math-error { color: #d64545; font-family: var(--pk-mono); font-size: 0.9em; }
+
+/* front matter: a properties box; rows line-height 1.8 (1.6 was "congested", paper-pile 2026-11-20) */
+.pk-props { border: 1px solid var(--pk-border); border-radius: 8px; padding: 6px 12px; margin: 4px 0 10px;
+  font-size: 0.88em; line-height: 1.8; background: var(--pk-side); cursor: text; }
+.pk-prop { display: flex; gap: 16px; }
+.pk-prop-key { color: var(--pk-muted); min-width: 7em; font-weight: 500; }
+.pk-prop-val { flex: 1; word-break: break-word; }
+.pk-prop-empty { color: var(--pk-muted); }
+#editor .cm-line.pk-front-src { font-family: var(--pk-mono); font-size: 0.88em; color: var(--pk-muted); }
+
+/* callouts: their own colours, never the accent token (paper-pile 2026-11-22). A tinted card with
+   a thin border and a rounded colour stick, as in paper-pile. Padding, never vertical margin. */
+#editor .cm-line.pk-callout { --pk-c: 59, 130, 246; position: relative; background: rgba(var(--pk-c), 0.08);
+  border-left: 1px solid rgba(var(--pk-c), 0.35); border-right: 1px solid rgba(var(--pk-c), 0.35);
+  padding-left: 24px; padding-right: 12px; }
+#editor .cm-line.pk-callout-ok { --pk-c: 34, 160, 107; }
+#editor .cm-line.pk-callout-warn { --pk-c: 217, 130, 43; }
+#editor .cm-line.pk-callout-bad { --pk-c: 214, 69, 69; }
+#editor .cm-line.pk-callout::before { content: ""; position: absolute; left: 9px; top: 0; bottom: 0; width: 4px;
+  background: rgb(var(--pk-c)); }
+#editor .cm-line.pk-callout-first { border-top: 1px solid rgba(var(--pk-c), 0.35); border-top-left-radius: 8px;
+  border-top-right-radius: 8px; padding-top: 6px; }
+#editor .cm-line.pk-callout-last { border-bottom: 1px solid rgba(var(--pk-c), 0.35); border-bottom-left-radius: 8px;
+  border-bottom-right-radius: 8px; padding-bottom: 6px; }
+#editor .cm-line.pk-callout-first::before { top: 8px; border-top-left-radius: 2px; border-top-right-radius: 2px; }
+#editor .cm-line.pk-callout-last::before { bottom: 8px; border-bottom-left-radius: 2px; border-bottom-right-radius: 2px; }
+.pk-callout-title { font-weight: 650; color: rgb(var(--pk-c)); }
+.pk-callout-mark { color: var(--pk-muted); }
+
+/* tables edited in place */
+.pk-table { position: relative; margin: 6px 0; padding-top: 2px; overflow-x: auto; }
+.pk-table table { border-collapse: collapse; font-size: 0.95em; line-height: 1.5; }
+.pk-table th, .pk-table td { border: 1px solid var(--pk-border); padding: 4px 10px; min-width: 3em; vertical-align: top;
+  outline: none; white-space: pre-wrap; }
+.pk-table th { background: var(--pk-side); font-weight: 600; text-align: left; }
+.pk-table th:focus, .pk-table td:focus { box-shadow: inset 0 0 0 2px rgba(var(--pk-accent-rgb), 0.6);
+  font-family: var(--pk-mono); font-size: 0.92em; }
+.pk-table-bar { display: none; gap: 4px; margin-bottom: 4px; }
+.pk-table.pk-table-active .pk-table-bar { display: flex; }
+.pk-table-btn { font-family: var(--pk-font); font-size: 12px; font-weight: 600; color: var(--pk-text);
+  background: var(--pk-btn); border: 1px solid var(--pk-btn-border); border-bottom-color: var(--pk-btn-edge);
+  border-radius: 8px; padding: 2px 8px 2px 22px; cursor: pointer; position: relative; }
+.pk-table-btn::before { content: ""; position: absolute; left: 6px; top: 50%; width: 12px; height: 12px; margin-top: -6px;
+  background: currentColor; -webkit-mask: center / 12px 12px no-repeat; }
+.pk-icon-plus::before { -webkit-mask-image: url("icons/plus.svg"); }
+.pk-icon-minus::before { -webkit-mask-image: url("icons/minus.svg"); }
+.pk-table-btn:hover { border-color: var(--pk-btn-edge); }
+
+/* images: resize by dragging the corner handle */
+.pk-image { position: relative; display: inline-block; max-width: 100%; line-height: 0; vertical-align: bottom; }
+.pk-image img { max-width: 100%; height: auto; border-radius: 6px; }
+.pk-image-handle { position: absolute; right: 4px; bottom: 4px; width: 12px; height: 12px; border-radius: 3px;
+  background: var(--pk-bg); border: 1.5px solid var(--pk-accent); cursor: nwse-resize; opacity: 0; }
+.pk-image:hover .pk-image-handle { opacity: 1; }
+.pk-image-missing { line-height: 1.4; color: var(--pk-muted); font-size: 0.9em; border: 1px dashed var(--pk-border);
+  border-radius: 6px; padding: 2px 8px; }
+.pk-image-src { color: var(--pk-muted); }
+
+/* slash menu: the same popup shape as the window's menus (12 px corners, 8 px rows) */
+.cm-tooltip.pk-slash { background: var(--pk-bg); border: 1px solid var(--pk-border); border-radius: 12px; padding: 6px;
+  box-shadow: 0 6px 24px rgba(0, 0, 0, 0.12); font-family: var(--pk-font); font-size: 13px; }
+.cm-tooltip.pk-slash > ul { max-height: 320px; min-width: 220px; font-family: var(--pk-font); }
+.cm-tooltip.pk-slash > ul > li.pk-slash-item { padding: 5px 10px; border-radius: 8px; line-height: 1.4; color: var(--pk-text); }
+.cm-tooltip.pk-slash > ul > li[aria-selected] { background: var(--pk-hover); color: var(--pk-text); }
+.cm-tooltip.pk-slash .cm-completionDetail { float: right; margin-left: 24px; color: var(--pk-muted); font-style: normal;
+  font-family: var(--pk-mono); font-size: 12px; }
+.cm-tooltip.pk-slash .cm-completionMatchedText { text-decoration: none; font-weight: 650; }
