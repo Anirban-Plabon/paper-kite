@@ -8,7 +8,7 @@ from pathlib import Path, PurePosixPath
 
 import json
 
-from PyQt5.QtCore import QByteArray, QEventLoop, QModelIndex, QSize, Qt, QTimer, QUrl
+from PyQt5.QtCore import QByteArray, QEventLoop, QModelIndex, QPoint, QSize, Qt, QTimer, QUrl
 from PyQt5.QtGui import QColor, QDesktopServices, QGuiApplication, QKeySequence, QPalette
 from PyQt5.QtWidgets import (
     QAction, QApplication, QFileDialog, QFrame, QHBoxLayout,
@@ -40,7 +40,7 @@ from .dialogs import (
     CommandPalette, GalleryDialog, HistoryDialog, QuickSwitcher, RecoveryDialog, SettingsDialog, TrashDialog, ask_text,
 )
 from .export import PagePrinter, page_html, write_text
-from .panes import Pane, icon_button, quiet_button
+from .panes import Footer, NavButton, Pane, ProfileCard, icon_button, quiet_button
 from .sidebar import SearchPanel, SidePane
 from .theme import css_vars, qss, tokens
 from .tree import VaultTree
@@ -169,53 +169,74 @@ class MainWindow(QMainWindow):
         self.act_source.setChecked(not self.settings.live_preview)
         self.act_line_numbers.setChecked(self.settings.line_numbers)
 
-        # ribbon: a narrow column of raised icon buttons, as in paper-pile
-        ribbon = QWidget()
-        ribbon.setObjectName("ribbon")
-        ribbon.setFixedWidth(48)
-        rl = QVBoxLayout(ribbon)
-        rl.setContentsMargins(8, 4, 8, 10)
-        rl.setSpacing(8)
-        top = QWidget()
-        top.setFixedHeight(36)
-        tl = QVBoxLayout(top)
-        tl.setContentsMargins(0, 4, 0, 0)
-        tl.addWidget(icon_button(self.act_files))
-        rl.addWidget(top)
-        for act in (self.act_search, self.act_side, self.act_switcher, self.act_palette, self.act_new_note):
-            rl.addWidget(icon_button(act))
-        rl.addStretch(1)
-        for act in (self.act_vault, self.act_theme, self.act_settings):
-            rl.addWidget(icon_button(act))
-        self.avatar = QToolButton()
-        self.avatar.setObjectName("avatar")
-        self.avatar.setFixedSize(32, 32)
-        self.avatar.setCursor(Qt.PointingHandCursor)
-        self.avatar.clicked.connect(self.open_settings)
-        rl.addWidget(self.avatar)
-
-        # left: the file tree, or the search panel in its place
-        self.files = QWidget()
-        self.files.setObjectName("side")
-        fl = QVBoxLayout(self.files)
-        fl.setContentsMargins(0, 0, 0, 0)
-        fl.setSpacing(0)
+        # == the sidebar (left): name, labelled actions, notes / search, profile =====================
+        self.left = QWidget()
+        self.left.setObjectName("sidebar")
+        self.left.setMinimumWidth(200)
+        sl = QVBoxLayout(self.left)
+        sl.setContentsMargins(10, 2, 6, 2)
+        sl.setSpacing(2)
         head = QWidget()
-        head.setObjectName("filesHead")
-        head.setFixedHeight(41)
+        head.setFixedHeight(40)
         hl = QHBoxLayout(head)
-        hl.setContentsMargins(14, 0, 8, 0)
-        hl.setSpacing(2)
+        hl.setContentsMargins(6, 0, 0, 0)
+        hl.setSpacing(4)
+        self.logo = QLabel()
+        self.logo.setObjectName("logo")
+        self.logo.setFixedSize(24, 24)
+        self.logo.setAlignment(Qt.AlignCenter)
         self.vault_name = QLabel("No vault")
         self.vault_name.setObjectName("vaultName")
+        hl.addWidget(self.logo)
+        hl.addSpacing(6)
         hl.addWidget(self.vault_name, 1)
         self.head_buttons = []
-        for act in (self.act_new_note, self.act_new_folder):
+        for act, name in ((self.act_vault, "vault"), (self.act_files, "collapse")):
+            b = quiet_button(name, act.toolTip() or act.text())
+            b.clicked.connect(act.trigger)
+            self.head_buttons.append(b)
+            hl.addWidget(b)
+        sl.addWidget(head)
+        sl.addSpacing(8)
+        self.act_gallery.setText("Images")
+        self.act_switcher_label = QAction(icons.icon("switcher"), "Open note", self)
+        self.act_switcher_label.setData("switcher")
+        self.act_switcher_label.triggered.connect(self.quick_switcher)
+        nav_new = QAction(icons.icon("compose"), "New note", self)
+        nav_new.setData("compose")
+        nav_new.triggered.connect(lambda: self.new_note())
+        nav_search = QAction(icons.icon("search"), "Search in notes", self)
+        nav_search.setData("search")
+        nav_search.triggered.connect(lambda: self.show_search())
+        self.nav = [NavButton(nav_new, primary=True), NavButton(nav_search), NavButton(self.act_switcher_label),
+                    NavButton(self.act_gallery), NavButton(self.act_trash)]
+        self.nav[-1].setText("Trash")
+        for b in self.nav:
+            sl.addWidget(b)
+        sl.addSpacing(14)
+
+        # the notes section: a heading that folds it, then the tree (or search results in its place)
+        self.files = QWidget()
+        fl = QVBoxLayout(self.files)
+        fl.setContentsMargins(0, 0, 0, 0)
+        fl.setSpacing(2)
+        sec = QWidget()
+        sec.setFixedHeight(30)
+        secl = QHBoxLayout(sec)
+        secl.setContentsMargins(10, 0, 0, 0)
+        secl.setSpacing(2)
+        self.section_label = QLabel("Notes")
+        self.section_label.setObjectName("section")
+        secl.addWidget(self.section_label, 1)
+        for act in (self.act_new_folder,):
             b = quiet_button(act.data(), act.toolTip() or act.text())
             b.setDefaultAction(act)
             self.head_buttons.append(b)
-            hl.addWidget(b)
-        fl.addWidget(head)
+            secl.addWidget(b)
+        self.fold_btn = quiet_button("chevron-up", "Hide notes")
+        self.fold_btn.clicked.connect(self._fold_notes)
+        secl.addWidget(self.fold_btn)
+        fl.addWidget(sec)
 
         self.model = VaultModel(self)
         self.model.fs.setIconProvider(IconProvider(self._folder_look))
@@ -227,8 +248,8 @@ class MainWindow(QMainWindow):
             self.tree.hideColumn(col)
         self.tree.setHeaderHidden(True)
         self.tree.setAnimated(False)
-        self.tree.setIndentation(16)
-        self.tree.setIconSize(QSize(16, 16))
+        self.tree.setIndentation(14)
+        self.tree.setIconSize(QSize(15, 15))
         self.tree.setFrameShape(QFrame.NoFrame)
         self.tree.setAllColumnsShowFocus(False)
         self.tree.clicked.connect(self._tree_clicked)
@@ -246,18 +267,43 @@ class MainWindow(QMainWindow):
 
         self.search_panel = SearchPanel(self._search)
         self.search_panel.openRequested.connect(self._open_at)
-        self.left = QStackedWidget()
-        self.left.addWidget(self.files)
-        self.left.addWidget(self.search_panel)
+        self.search_panel.closeRequested.connect(lambda: self.lists.setCurrentWidget(self.files))
+        self.lists = QStackedWidget()
+        self.lists.addWidget(self.files)
+        self.lists.addWidget(self.search_panel)
+        sl.addWidget(self.lists, 1)
 
-        # centre: one pane, a second one in split view
+        self.profile = ProfileCard()
+        self.profile.clicked.connect(self._profile_menu)
+        self.avatar = self.profile  # kept name: the profile shows initials or the picture
+        sl.addSpacing(6)
+        sl.addWidget(self.profile)
+        row = QHBoxLayout()
+        row.setContentsMargins(4, 6, 4, 0)
+        row.setSpacing(4)
+        self.foot_buttons = []
+        for act, name in ((self.act_theme, None), (self.act_settings, "sliders")):
+            b = quiet_button(name or act.data(), act.toolTip() or act.text(), 28)
+            b.clicked.connect(act.trigger)
+            if name is None:
+                self.theme_btn = b
+            self.foot_buttons.append(b)
+            row.addWidget(b)
+        row.addStretch(1)
+        help_btn = quiet_button("help", "Command palette (Ctrl+P)", 28)
+        help_btn.clicked.connect(self.command_palette)
+        self.foot_buttons.append(help_btn)
+        row.addWidget(help_btn)
+        sl.addLayout(row)
+
+        # == the card (right): one pane, a second in split view, the side pane, the footer ========
         self.center = QSplitter(Qt.Horizontal)
         self.center.setHandleWidth(1)
         self.center.setChildrenCollapsible(False)
         self.pane = self._make_pane()
 
-        # right: outline / backlinks / tags
         self.side = SidePane()
+        self.side.setObjectName("cardSide")
         self.side.lineRequested.connect(lambda n: self.editor.call("gotoLine", n))
         self.side.openRequested.connect(self._open_at)
         self.side.tagRequested.connect(self.search_tag)
@@ -267,20 +313,37 @@ class MainWindow(QMainWindow):
         self._side_timer.setSingleShot(True)
         self._side_timer.timeout.connect(self._refresh_side)
 
+        self.inner = QSplitter(Qt.Horizontal)
+        self.inner.setHandleWidth(1)
+        self.inner.setChildrenCollapsible(False)
+        self.inner.addWidget(self.center)
+        self.inner.addWidget(self.side)
+        self.inner.setStretchFactor(0, 1)
+        self.inner.setSizes([940, 0])
+
+        self.card = QFrame()
+        self.card.setObjectName("card")
+        cl = QVBoxLayout(self.card)
+        cl.setContentsMargins(1, 1, 1, 1)
+        cl.setSpacing(0)
+        cl.addWidget(self.inner, 1)
+        self.footer = Footer()
+        cl.addWidget(self.footer)
+
         self.split = QSplitter(Qt.Horizontal)
-        self.split.setHandleWidth(1)
+        self.split.setObjectName("outer")
+        self.split.setHandleWidth(6)
         self.split.setChildrenCollapsible(False)
         self.split.addWidget(self.left)
-        self.split.addWidget(self.center)
-        self.split.addWidget(self.side)
+        self.split.addWidget(self.card)
         self.split.setStretchFactor(1, 1)
-        self.split.setSizes([260, 940, 0])
+        self.split.setSizes([250, 950])
 
         body = QWidget()
+        body.setObjectName("window")
         bl = QHBoxLayout(body)
-        bl.setContentsMargins(0, 0, 0, 0)
+        bl.setContentsMargins(0, 8, 8, 8)
         bl.setSpacing(0)
-        bl.addWidget(ribbon)
         bl.addWidget(self.split, 1)
         self.setCentralWidget(body)
 
@@ -288,11 +351,32 @@ class MainWindow(QMainWindow):
         self.status_state = QLabel("")
         self.status_words = QLabel("")
         self.status_path = QLabel("")
-        self.statusBar().setSizeGripEnabled(False)
+        for lab in (self.status_path, self.status_pages, self.status_words, self.status_state):
+            lab.setObjectName("footerText")
         self.statusBar().addWidget(self.status_path, 1)
         self.statusBar().addPermanentWidget(self.status_pages)
         self.statusBar().addPermanentWidget(self.status_words)
         self.statusBar().addPermanentWidget(self.status_state)
+
+    def statusBar(self):  # noqa: N802 (the footer inside the card stands in for Qt's status bar)
+        return self.footer
+
+    def _fold_notes(self) -> None:
+        self.tree.setVisible(self.tree.isHidden())
+        name = "chevron-up" if self.tree.isVisible() else "chevron-down"
+        self.fold_btn.setProperty("iconName", name)
+        self.fold_btn.setIcon(icons.icon(name, role="muted"))
+        self.fold_btn.setToolTip("Hide notes" if self.tree.isVisible() else "Show notes")
+
+    def _profile_menu(self) -> None:
+        m = QMenu(self)
+        m.addAction(icons.icon("settings"), "Settings and profile…", self.open_settings)
+        m.addAction(icons.icon("vault"), "Open vault…", self.choose_vault)
+        m.addAction(icons.icon(self.act_theme.data()), self.act_theme.text(), self.toggle_theme)
+        m.addSeparator()
+        m.addAction(icons.icon("palette"), "Command palette\tCtrl+P", self.command_palette)
+        r = self.profile.rect()
+        m.exec_(self.profile.mapToGlobal(r.topLeft()) - QPoint(0, m.sizeHint().height() + 4))
 
     def _make_pane(self) -> Pane:
         p = Pane(str(self.log_path), self.act_source)
@@ -318,6 +402,8 @@ class MainWindow(QMainWindow):
         p.more_btn.clicked.connect(lambda _c=False, p=p: self._more_menu(p))
         self.center.addWidget(p)
         self.panes.append(p)
+        if len(self.panes) == 1:
+            p.add_lead(self.act_files)
         if len(self.panes) > 1:
             p.split_btn.setToolTip("Close this side")
             s = self.settings
@@ -366,8 +452,15 @@ class MainWindow(QMainWindow):
         for act in self.findChildren(QAction):
             if act.data():
                 act.setIcon(icons.icon(act.data()))
-        for b in self.head_buttons:
+        for b in self.head_buttons + self.foot_buttons:
             b.setIcon(icons.icon(b.property("iconName"), role="muted"))
+        self.theme_btn.setProperty("iconName", self.act_theme.data())
+        self.theme_btn.setIcon(icons.icon(self.act_theme.data(), role="muted"))
+        self.theme_btn.setToolTip(self.act_theme.text())
+        for b in self.nav:
+            b.setIcon(icons.icon(b.defaultAction().data() or "note"))
+        self.logo.setPixmap(icons.icon("logo", color=tokens(s.theme)["on_logo"]).pixmap(14, 14))
+        self.profile.chev.setPixmap(icons.icon("chevron-up", role="muted").pixmap(14, 14))
         self.model.fs.setIconProvider(IconProvider(self._folder_look))
         t = tokens(s.theme)
         pal = self.tree.palette()  # Qt paints the branch column of a selected row from the palette
@@ -443,16 +536,18 @@ class MainWindow(QMainWindow):
     def toggle_files(self) -> None:
         """Ctrl+B: show the files; again hides them (from search it goes back to the files)."""
         if self.left.isHidden():
-            self.left.setCurrentWidget(self.files)
+            self.lists.setCurrentWidget(self.files)
             self.left.show()
-        elif self.left.currentWidget() is not self.files:
-            self.left.setCurrentWidget(self.files)
+        elif self.lists.currentWidget() is not self.files:
+            self.lists.setCurrentWidget(self.files)
         else:
             self.left.hide()
+        self._sync_sidebar_button()
 
     def show_search(self, text: str | None = None) -> None:
-        self.left.setCurrentWidget(self.search_panel)
+        self.lists.setCurrentWidget(self.search_panel)
         self.left.show()
+        self._sync_sidebar_button()
         self.search_panel.focus(text)
 
     def search_tag(self, tag: str) -> None:
@@ -466,15 +561,15 @@ class MainWindow(QMainWindow):
 
     def _refresh_search(self) -> None:
         """Run the shown search again (notes were moved, renamed or deleted)."""
-        if not self.left.isHidden() and self.left.currentWidget() is self.search_panel and self.search_panel.input.text():
+        if not self.left.isHidden() and self.lists.currentWidget() is self.search_panel and self.search_panel.input.text():
             self.search_panel.run()
 
     def toggle_side(self) -> None:
         self.side.setVisible(self.side.isHidden())
         if not self.side.isHidden():
-            if self.split.sizes()[2] < 120:
-                sizes = self.split.sizes()
-                self.split.setSizes([sizes[0], max(300, sizes[1] - 260), 260])
+            if self.inner.sizes()[1] < 120:
+                total = sum(self.inner.sizes())
+                self.inner.setSizes([max(300, total - 260), 260])
             self._refresh_side()
 
     def show_outline(self) -> None:
@@ -541,6 +636,7 @@ class MainWindow(QMainWindow):
         self._save_settings()
         self.setWindowTitle(f"{vault.root.name} — paper-kite")
         self.vault_name.setText(vault.root.name)
+        self._update_avatar()
         self.vault_name.setToolTip(str(vault.root))
         log.info("opened vault %s", vault.root)
 
@@ -1797,36 +1893,37 @@ class MainWindow(QMainWindow):
         self._update_avatar()
 
     def _update_avatar(self) -> None:
-        """The ribbon's profile button: the picture, else the initials, else a person icon."""
-        from PyQt5.QtGui import QIcon, QPainter, QPainterPath, QPixmap
+        """The profile card: the picture (round), else the initials, else a person icon."""
+        from PyQt5.QtGui import QPainter, QPainterPath, QPixmap
 
         name = self.settings.profile_name
+        card = self.profile
+        card.name.setText(name or "Your profile")
+        card.sub.setText(self.vault.root.name if self.vault else "No vault open")
+        card.setToolTip("Settings, vault, theme")
+        card.avatar.clear()
         pic = avatar_path(self.paths.config)
-        self.avatar.setToolTip(f"{name} — Settings" if name else "Your profile (Settings)")
-        self.avatar.setText("")
-        self.avatar.setIcon(QIcon())
         if pic:
             src = QPixmap(str(pic))
             if not src.isNull():
-                size = 28
-                src = src.scaled(size * 2, size * 2, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
-                pm = QPixmap(size * 2, size * 2)
+                size = 60
+                src = src.scaled(size, size, Qt.KeepAspectRatioByExpanding, Qt.SmoothTransformation)
+                pm = QPixmap(size, size)
                 pm.fill(Qt.transparent)
                 p = QPainter(pm)
                 p.setRenderHint(QPainter.Antialiasing)
                 clip = QPainterPath()
-                clip.addRoundedRect(0, 0, size * 2, size * 2, 12, 12)  # rounded square, as every button
+                clip.addEllipse(0, 0, size, size)
                 p.setClipPath(clip)
-                p.drawPixmap((size * 2 - src.width()) // 2, (size * 2 - src.height()) // 2, src)
+                p.drawPixmap((size - src.width()) // 2, (size - src.height()) // 2, src)
                 p.end()
-                self.avatar.setIcon(QIcon(pm))
-                self.avatar.setIconSize(QSize(size, size))
+                pm.setDevicePixelRatio(2)
+                card.avatar.setPixmap(pm)
                 return
         if initials(name):
-            self.avatar.setText(initials(name))
+            card.avatar.setText(initials(name))
         else:
-            self.avatar.setIcon(icons.icon("user", role="muted"))
-            self.avatar.setIconSize(QSize(18, 18))
+            card.avatar.setPixmap(icons.icon("user", role="muted").pixmap(16, 16))
 
     # == editor ready / settings / geometry ======================================================
 
@@ -1848,15 +1945,23 @@ class MainWindow(QMainWindow):
         if w.get("geometry"):
             self.restoreGeometry(QByteArray.fromHex(w["geometry"].encode()))
         sizes = [int(x) for x in w.get("split", [])]
-        if len(sizes) == 2:
-            sizes.append(260)
-        if len(sizes) == 3:
-            self.split.setSizes(sizes)
+        if len(sizes) >= 2:
+            self.split.setSizes(sizes[:2])
         if w.get("files") is False:
             self.left.hide()
         if w.get("side"):
             self.side.show_tab(w.get("side_tab", "outline"), emit=False)
             self.side.show()
+            self.inner.setSizes([900, int(w.get("side_width", 260))])
+        self._sync_sidebar_button()
+
+    def _sync_sidebar_button(self) -> None:
+        """The card's sidebar button shows whether the sidebar is open."""
+        b = getattr(self.panes[0], "sidebar_btn", None) if self.panes else None
+        if b is not None:
+            hidden = self.left.isHidden()
+            b.setProperty("iconName", "files")
+            b.setToolTip("Show the sidebar (Ctrl+B)" if hidden else "Hide the sidebar (Ctrl+B)")
 
     def closeEvent(self, ev) -> None:  # noqa: N802 (Qt name)
         self._closing = True
@@ -1866,6 +1971,7 @@ class MainWindow(QMainWindow):
         self._save_session()
         self.settings.window = {"geometry": bytes(self.saveGeometry().toHex()).decode(),
                                 "split": self.split.sizes(), "files": not self.left.isHidden(),
+                                "side_width": self.inner.sizes()[1] if not self.side.isHidden() else 260,
                                 "side": not self.side.isHidden(), "side_tab": self.side.tab}
         self._save_settings()
         if self.watcher:

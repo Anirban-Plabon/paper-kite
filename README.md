@@ -17,7 +17,7 @@ are in [`concepts_brief.md`](concepts_brief.md).
 - Live preview: headings, bold / italic / strikethrough, inline code, links, bullet and numbered
   lists, task lists with clickable checkboxes, quotes, horizontal rules, fenced code with
   syntax colouring (Python, JS/TS, JSON, C/C++, SQL, HTML, CSS, YAML, shell, Tcl, Verilog, Perl,
-  TOML). **Ctrl+E** switches to the raw source.
+  TOML, Kotlin, Java, Scala, C#, Go, Rust) in a bordered box with a language header and line numbers. **Ctrl+E** switches to the raw source.
 - `[[wikilinks]]` (`[[Note]]`, `[[folder/Note]]`, `[[Note|shown text]]`): click to open; a link
   to a missing note creates it.
 - Tabs, restored on the next start.
@@ -25,8 +25,11 @@ are in [`concepts_brief.md`](concepts_brief.md).
 - Autosave (half a second after you stop typing). Crash recovery. A note edited outside the app
   reloads by itself; if you were editing it too, nothing is overwritten and a banner lets you
   choose *Keep my version* or *Use the version on disk* (the other version goes to history).
-- Light and dark themes in paper-pile's look: Lucide line icons, the bundled Inter font (same on
-  every machine), slightly raised buttons, a small settings page (theme, font, size, line numbers).
+- Light and dark themes. The layout follows the user's reference design (2026-12-10): the
+  editor sits in a white rounded card on a light grey window; the sidebar on the left has labelled
+  actions (New note, Search in notes, Open note, Images, Trash), the notes, and your profile card
+  with theme / settings / help buttons below it; tabs are pills in the card's toolbar. Lucide line
+  icons, the bundled Inter font, subtly raised buttons, a small settings page.
 
 **Tier 2 — the full notes app**
 
@@ -91,7 +94,7 @@ are in [`concepts_brief.md`](concepts_brief.md).
 - **Note colours** (⋯ → Note colour): `color: red` in the front matter tints the tab and the
   properties box. **Folder looks**: right-click a folder for its colour, icon, and Pin to top.
 - **Gallery** (⋯ → Gallery): every image in the vault, which notes show it, copy path, move to trash.
-- **Profile**: your name and picture (Settings → Profile) on the ribbon's bottom button.
+- **Profile**: your name and picture (Settings → Profile) on the card at the bottom of the sidebar.
 - **Feature switches** in Settings: Diagrams and Smart Paste can be turned off. **Minimal
   settings** (on by default) lists only the essentials; the search field always finds everything.
 
@@ -135,7 +138,7 @@ The log file is in `~/.local/state/paper-kite/log/` (path printed by `--self-che
 | Ctrl+W | Close tab |
 | Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab |
 | Ctrl+E | Live preview ↔ source |
-| Ctrl+B | Show / hide the files (from search: back to the files) |
+| Ctrl+B | Show / hide the sidebar (from search: back to the notes) |
 | Ctrl+L | Show / hide the side pane (outline, backlinks, tags) |
 | Ctrl+F / Ctrl+H | Find / replace in the note |
 | Ctrl+, | Settings |
@@ -148,7 +151,8 @@ The log file is in `~/.local/state/paper-kite/log/` (path printed by `--self-che
 | F2 / Del (file tree) | Rename / move to trash (Del works on several selected items) |
 
 Open vault has no shortcut any more (Ctrl+Shift+O is the outline, as in paper-pile): use the
-library button at the bottom left, or Settings → Vault → Change….
+library button beside the vault name at the top of the sidebar, the profile card's menu, or
+Settings → Vault → Change….
 
 ## Where things are stored
 

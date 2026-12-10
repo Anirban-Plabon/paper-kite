@@ -74,6 +74,14 @@ class VaultModel(QSortFilterProxyModel):
         # hidden entries stay hidden, except the templates folder at the top of the vault
         return name == TEMPLATE_DIR and self.fs.isDir(idx) and str(Path(self.fs.filePath(idx)).parent) == self.root
 
+    def data(self, index, role=Qt.DisplayRole):
+        """Notes are listed by title: `Plan.md` shows as `Plan` (a .txt keeps its suffix)."""
+        value = super().data(index, role)
+        if role == Qt.DisplayRole and isinstance(value, str) and value.lower().endswith(".md") \
+                and not self.fs.isDir(self.mapToSource(index)):
+            return value[:-3]
+        return value
+
     def lessThan(self, a, b) -> bool:  # noqa: N802 (Qt name)
         def key(i):
             path = self.fs.filePath(i)

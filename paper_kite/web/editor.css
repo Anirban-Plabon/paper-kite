@@ -15,7 +15,7 @@
   --pk-mono: "DejaVu Sans Mono", "Liberation Mono", "Noto Sans Mono", monospace;
   --pk-size: 15px; --pk-width: 44em;
   --pk-tag: #0f766e; --pk-tag-bg: rgba(15, 118, 110, 0.10); --pk-accent-rgb: 59, 130, 246;
-  --pk-hover: rgba(127, 127, 127, 0.12); --pk-mark: rgba(255, 212, 0, 0.40); --pk-desk: #e8eaed;
+  --pk-hover: rgba(127, 127, 127, 0.12); --pk-code-surface: #ffffff; --pk-lineno: #8b5cf6; --pk-mark: rgba(255, 212, 0, 0.40); --pk-desk: #e8eaed;
   --pk-syn-keyword: #8250df; --pk-syn-string: #0a7f3f; --pk-syn-number: #b45309;
   --pk-syn-comment: #8b949e; --pk-syn-func: #1f6feb; --pk-syn-type: #bc4c00; --pk-syn-prop: #0e7490;
 }
@@ -39,11 +39,11 @@ html, body { margin: 0; height: 100%; background: var(--pk-bg); color: var(--pk-
 
 /* headings: padding written as #editor .cm-line.<class>, or CodeMirror's .cm-line padding wins;
    never vertical margin on lines (CodeMirror does not measure margins) */
-.pk-h { font-weight: 650; line-height: 1.3; letter-spacing: -0.01em; }
-#editor .cm-line.pk-h1 { font-size: 1.85em; padding-top: 0.55em; padding-bottom: 0.1em; }
-#editor .cm-line.pk-h2 { font-size: 1.5em; padding-top: 0.5em; padding-bottom: 0.05em; }
-#editor .cm-line.pk-h3 { font-size: 1.25em; padding-top: 0.4em; }
-#editor .cm-line.pk-h4 { font-size: 1.1em; padding-top: 0.3em; }
+.pk-h { font-weight: 600; line-height: 1.3; letter-spacing: -0.01em; }
+#editor .cm-line.pk-h1 { font-size: 1.6em; padding-top: 0.6em; padding-bottom: 0.15em; }
+#editor .cm-line.pk-h2 { font-size: 1.3em; padding-top: 0.6em; padding-bottom: 0.1em; }
+#editor .cm-line.pk-h3 { font-size: 1.12em; padding-top: 0.5em; }
+#editor .cm-line.pk-h4 { font-size: 1.04em; padding-top: 0.4em; }
 #editor .cm-line.pk-h5, #editor .cm-line.pk-h6 { font-size: 1em; color: var(--pk-muted); padding-top: 0.25em; }
 
 /* inline */
@@ -67,12 +67,24 @@ html, body { margin: 0; height: 100%; background: var(--pk-bg); color: var(--pk-
   background: var(--pk-accent); }
 #editor .cm-line.pk-quote-first::before { top: 3px; border-top-left-radius: 2px; border-top-right-radius: 2px; }
 #editor .cm-line.pk-quote-last::before { bottom: 3px; border-bottom-left-radius: 2px; border-bottom-right-radius: 2px; }
-#editor .cm-line.pk-codeblock { font-family: var(--pk-mono); font-size: 0.88em; background: var(--pk-code-bg);
-  padding-left: 14px; padding-right: 14px; }
-.pk-codeblock-first { border-top-left-radius: 6px; border-top-right-radius: 6px; padding-top: 4px; }
-.pk-codeblock-last { border-bottom-left-radius: 6px; border-bottom-right-radius: 6px; padding-bottom: 4px; }
-.pk-fence { color: var(--pk-muted); font-size: 0.8em; }
-.pk-hr { display: inline-block; width: 100%; height: 0; border-top: 2px solid var(--pk-border);
+/* code blocks: a bordered box (reference design): a header row with the language, numbered lines */
+#editor .cm-line.pk-codeblock { font-family: var(--pk-mono); font-size: 0.86em; line-height: 1.8;
+  background: var(--pk-code-surface); border-left: 1px solid var(--pk-border); border-right: 1px solid var(--pk-border);
+  padding-left: 16px; padding-right: 16px; }
+#editor .cm-line.pk-code-head { border-top: 1px solid var(--pk-border); border-bottom: 1px solid var(--pk-border);
+  border-top-left-radius: 10px; border-top-right-radius: 10px; padding-top: 6px; padding-bottom: 6px; color: var(--pk-muted); }
+#editor .cm-line.pk-code-head-live { font-family: var(--pk-font); font-size: 12px; font-weight: 600; }
+.pk-code-lang { color: var(--pk-text); font-family: var(--pk-font); font-size: 12px; font-weight: 600; }
+#editor .cm-line.pk-cl { position: relative; padding-left: 50px; }
+#editor .cm-line.pk-cl::before { content: attr(data-ln); position: absolute; left: 10px; width: 24px; text-align: right;
+  color: var(--pk-lineno); font-size: 0.92em; }
+#editor .cm-line.pk-cl-first { padding-top: 10px; }
+#editor .cm-line.pk-cl-first::before { top: 10px; }
+#editor .cm-line.pk-cl-last { padding-bottom: 10px; }
+#editor .cm-line.pk-code-foot { border-bottom: 1px solid var(--pk-border); border-bottom-left-radius: 10px;
+  border-bottom-right-radius: 10px; color: var(--pk-muted); }
+#editor .cm-line.pk-code-foot-live { font-size: 4px; line-height: 1; }
+.pk-hr { display: inline-block; width: 100%; height: 0; border-top: 1px solid var(--pk-border);
   vertical-align: middle; }
 /* bullets: CSS shapes in whole pixels (a glyph's roundness depends on the font). The widget
    replaces the marker and its space; its width is the gap to the text. */

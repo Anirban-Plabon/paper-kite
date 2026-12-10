@@ -11,6 +11,9 @@ app = QApplication([]); boot.load_fonts()
 from paper_kite.gui.editor import EditorView
 v = EditorView("x"); v.resize(900, 600); v.show()
 DOC = "- first level\n  - second level\n    - third level\n"
+LANGS = ["python", "js", "json", "cpp", "sql", "html", "css", "yaml", "sh", "tcl", "verilog", "perl", "toml",
+         "kotlin", "java", "scala", "csharp", "go", "rust"]
+CODE = "".join(f"```{l}\nx = 1\n```\n\n" for l in LANGS)
 # text starts after "- " (col 2), "  - " (col 4), "    - " (col 6)
 cases = [(1, 2), (2, 4), (3, 6)]
 res = []
@@ -25,10 +28,14 @@ def go():
               lambda b: (res.append((f"line {n}: caret away x={a}, caret on line x={b}", a == b)), step(i + 1))))
     QTimer.singleShot(400, step)
 def finish():
+    v.run("PK.open('langs', " + repr(CODE).replace("'", '"') + "); (PK.renderHtml('langs').html.match(/<pre class=\"code\"/g) || []).length",
+          lambda n: (res.append(("code blocks in every language render", n == len(LANGS))), done()))
+def done():
     for r in res: print(r)
     xs = [int(r[0].split("x=")[1].split(",")[0]) for r in res[:3]]
     ok = all(r[1] for r in res[:3]) and xs[1] - xs[0] == 15 and xs[2] - xs[1] == 15 \
         and res[3][1] == "  second level"
+    ok = ok and res[-1][1]
     print("OK" if ok else "FAILED")
     app.exit(0 if ok else 1)
 v.ready.connect(go)

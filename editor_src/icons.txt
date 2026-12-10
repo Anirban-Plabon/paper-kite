@@ -59,3 +59,10 @@ align-center
 align-right
 align-justify
 wand-sparkles
+square-pen
+panel-left-close
+sliders-horizontal
+circle-help
+images
+feather
+chevron-up

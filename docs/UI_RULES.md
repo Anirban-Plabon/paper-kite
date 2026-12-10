@@ -6,6 +6,20 @@ corrections are recorded in its `app.css` comments ("user 2026-11-18: …"), its
 paper-kite. Each rule names the paper-pile correction it comes from. "T1" = applied in Tier 1;
 "T2" / "T3" = applies when that feature is built.
 
+## 0. The reference design (user, 2026-12-10)
+
+The user sent a screenshot of a chat app and asked for "the view somehow like this". Where it
+speaks, it wins over the older rules below:
+
+| Rule | Status |
+|---|---|
+| The editor area is a white card (14 px corners, 1 px border) floating on the grey window (8 px gap); no hard pane borders. | applied |
+| The sidebar has labelled rows (icon + text); the first ("New note") is a white raised pill; a muted section heading ("Notes") folds the list. | applied |
+| A selected list row is a white raised pill, not a tinted fill. | applied |
+| Tabs are pills in the card's toolbar; toolbar buttons are bordered squares. No status bar: a quiet footer line inside the card. | applied |
+| Profile card at the bottom of the sidebar (avatar, name, vault, chevron) with a row of small icon buttons below. | applied |
+| Code blocks: a white bordered box, a header row with the language, purple line numbers. Headings weight 600; rules 1 px. | applied |
+
 ## 1. One of everything (consistency)
 
 | Rule | Where it came from | Status |
@@ -61,7 +75,7 @@ paper-kite. Each rule names the paper-pile correction it comes from. "T1" = appl
 
 | In split view the side without the focus keeps its open tab but drops the accent line, so one glance tells which side Ctrl+O, Ctrl+W, export act on. | paper-kite 2026-12-10 | T2 |
 | Popups in the page (slash menu, comment popup) and in Qt (menus) share one shape: 12 px corners, 8 px rows, hover box. | 2026-10-17 "popups not rounded enough" | T2 / T3 |
-| The profile picture is a rounded square like every other ribbon button, not a circle. | 2026-10-17 "icon buttons are never circles" | T3 |
+| The profile picture is round inside the profile card (the card is the button, a rounded rectangle). | user's reference design 2026-12-10 | T3 |
 | Page view and printing share one layout (paginate.js), so a page line is where the PDF page starts. | paper-pile PLAN §4.17 | T3 |
 
 ## 5. Words

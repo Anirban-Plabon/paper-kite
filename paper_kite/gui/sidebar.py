@@ -55,19 +55,32 @@ class SearchPanel(QWidget):
     """Ctrl+Shift+F: search every note. Words must all appear; "quoted phrases"; #tag."""
 
     openRequested = pyqtSignal(str, int, str)  # rel, line (0-based, -1 = top), term to select
+    closeRequested = pyqtSignal()
 
     def __init__(self, search_fn, parent=None) -> None:
         super().__init__(parent)
-        self.setObjectName("side")
+        self.setObjectName("searchPanel")
         self.search_fn = search_fn
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(0)
-        head, _hl = _head("Search")
+        head, hl = _head("Search")
+        head.setObjectName("plainHead")
+        head.setFixedHeight(30)
+        hl.setContentsMargins(10, 0, 0, 0)
+        back = QToolButton()
+        back.setObjectName("quiet")
+        back.setIcon(icons.icon("close", role="muted"))
+        back.setIconSize(QSize(14, 14))
+        back.setFixedSize(26, 26)
+        back.setToolTip("Back to the notes")
+        back.clicked.connect(self.closeRequested.emit)
+        hl.addWidget(back)
+        self.back = back
         lay.addWidget(head)
         box = QWidget()
         bl = QVBoxLayout(box)
-        bl.setContentsMargins(10, 10, 10, 4)
+        bl.setContentsMargins(4, 4, 4, 4)
         bl.setSpacing(6)
         self.input = QLineEdit()
         self.input.setPlaceholderText('Words, "a phrase" or #tag')

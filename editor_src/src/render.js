@@ -171,12 +171,10 @@ function codeBlock(n, cx) {
     if (svg) return '<div class="diagram"' + at + ">" + svg + "</div>\n";
     return '<div class="diagram mermaid-src"' + at + ">" + esc(code) + "</div>\n";
   }
-  let body = highlight(code, lang);
-  if (cx.opts.lines) {
-    // one element per source line, so the print layout can break a long block between lines
-    const first = cx.line(codeFrom);
-    body = body.split("\n").map((l, i) => '<span class="cl" data-line="' + (first + i) + '">' + (l || " ") + "</span>").join("");
-  }
+  // one element per source line: numbered by CSS, and the print layout can break between them
+  const first = cx.opts.lines ? cx.line(codeFrom) : 0;
+  const body = highlight(code, lang).split("\n").map((l, i) =>
+    '<span class="cl"' + (first ? ' data-line="' + (first + i) + '"' : "") + ">" + (l || " ") + "</span>").join("");
   return '<pre class="code"' + at + (lang ? ' data-lang="' + esc(lang) + '"' : "") + "><code>" + body + "</code></pre>\n";
 }
 

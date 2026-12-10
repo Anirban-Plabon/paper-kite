@@ -52,6 +52,17 @@ class CheckboxWidget extends WidgetType {
   ignoreEvent() { return false; }
 }
 
+/** The header of a code block written without a language. */
+class CodeLabelWidget extends WidgetType {
+  eq() { return true; }
+  toDOM() {
+    const s = document.createElement("span");
+    s.className = "pk-code-lang";
+    s.textContent = "code";
+    return s;
+  }
+}
+
 class InlineMathWidget extends WidgetType {
   constructor(tex, display) { super(); this.tex = tex; this.display = display; }
   eq(o) { return o.tex === this.tex && o.display === this.display; }
@@ -361,13 +372,33 @@ function build(view, live) {
         }
 
         if (name === "FencedCode") {
+          // a bordered box: the opening fence is a header showing the language, the closing fence
+          // the box's bottom edge, and every code line carries its number (data-ln, drawn by CSS)
           const first = doc.lineAt(nf), last = doc.lineAt(nt);
-          for (let n = first.number; n <= last.number; n++) {
-            const l = doc.line(n);
-            let cls = "pk-codeblock";
-            if (n === first.number) cls += " pk-codeblock-first pk-fence";
-            if (n === last.number && last.number !== first.number) cls += " pk-codeblock-last pk-fence";
-            out.push(lineClass(cls).range(l.from));
+          const closed = last.number > first.number && /^\s*(`{3,}|~{3,})\s*$/.test(last.text);
+          const bodyEnd = closed ? last.number - 1 : last.number;
+          const n0 = node.node;
+          const info = n0.getChild("CodeInfo");
+          const editingHead = lineTouches(state, first.from, first.to);
+          let head = "pk-codeblock pk-code-head";
+          if (live && !editingHead) {
+            const marks = n0.getChildren("CodeMark");
+            if (marks.length) add(marks[0].from, marks[0].to, hide);
+            if (!info) { add(first.to, first.to, Decoration.widget({ widget: new CodeLabelWidget(), side: 1 })); }
+            head += " pk-code-head-live";
+          }
+          out.push(lineClass(head).range(first.from));
+          if (info) add(info.from, info.to, markClass("pk-code-lang"));
+          for (let n = first.number + 1; n <= bodyEnd; n++) {
+            let cls = "pk-codeblock pk-cl";
+            if (n === first.number + 1) cls += " pk-cl-first";
+            if (n === bodyEnd) cls += " pk-cl-last";
+            out.push(Decoration.line({ class: cls, attributes: { "data-ln": String(n - first.number) } }).range(doc.line(n).from));
+          }
+          if (closed) {
+            const editingFoot = lineTouches(state, last.from, last.to);
+            out.push(lineClass("pk-codeblock pk-code-foot" + (live && !editingFoot ? " pk-code-foot-live" : "")).range(last.from));
+            if (live && !editingFoot) add(last.from, last.to, hide);
           }
           return false;
         }

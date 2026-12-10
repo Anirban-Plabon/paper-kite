@@ -20,9 +20,14 @@ a { color: #2563eb; text-decoration: none; }
 .tag { color: #0f766e; background: rgba(15, 118, 110, 0.10); border-radius: 4px; padding: 1px 5px; }
 code { font-family: "DejaVu Sans Mono", "Liberation Mono", monospace; font-size: 0.88em; background: #f3f4f6;
   border-radius: 6px; padding: 2px 6px; }
-pre.code { background: #f3f4f6; border-radius: 6px; padding: 10px 14px; overflow-x: auto; line-height: 1.5;
-  page-break-inside: avoid; }
-pre.code code { background: none; padding: 0; font-size: 0.88em; white-space: pre-wrap; }
+pre.code { background: #fff; border: 1px solid #e4e4e7; border-radius: 10px; padding: 0 0 8px; overflow-x: auto;
+  line-height: 1.7; page-break-inside: avoid; }
+pre.code::before { content: attr(data-lang); display: block; border-bottom: 1px solid #e4e4e7; padding: 6px 14px;
+  margin-bottom: 8px; font: 600 12px "Inter", sans-serif; color: #18181b; }
+pre.code:not([data-lang])::before { content: "code"; color: #71717a; }
+pre.code code { display: block; background: none; padding: 0; font-size: 0.86em; white-space: pre-wrap; counter-reset: ln; }
+pre.code .cl { position: relative; padding-left: 50px; padding-right: 14px; counter-increment: ln; }
+pre.code .cl::before { content: counter(ln); position: absolute; left: 10px; width: 24px; text-align: right; color: #8b5cf6; }
 pre.raw-html { white-space: pre-wrap; color: #6b7280; font-size: 0.88em; }
 blockquote { margin: 0.6em 0; padding: 0 0 0 16px; border-left: 3px solid #3b82f6; color: #6b7280; }
 hr { border: none; border-top: 2px solid #d8dade; margin: 1.2em 0; }
@@ -44,7 +49,7 @@ img { max-width: 100%; border-radius: 6px; }
 .callout-title { font-weight: 650; color: rgb(var(--c)); }
 .callout > p:first-child, .callout-title + p { margin-top: 0.2em; }
 /* code colours (classHighlighter) */
-.tok-keyword { color: #8250df; } .tok-string, .tok-string2 { color: #0a7f3f; } .tok-number, .tok-bool, .tok-atom { color: #b45309; }
+.tok-keyword { color: #7c3aed; } .tok-string, .tok-string2 { color: #15803d; } .tok-number, .tok-bool, .tok-atom { color: #b45309; }
 .tok-comment { color: #8b949e; font-style: italic; } .tok-typeName, .tok-className, .tok-namespace { color: #bc4c00; }
 .tok-propertyName { color: #0e7490; } .tok-variableName.tok-definition { color: #1f6feb; } .tok-meta { color: #6b7280; }
 /* Tier 3 */

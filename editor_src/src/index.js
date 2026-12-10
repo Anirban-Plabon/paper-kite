@@ -40,7 +40,7 @@ const SEND_DELAY_MS = 500;
 const CARET_REST_MS = 5000;
 
 const highlight = HighlightStyle.define([
-  { tag: t.heading, fontWeight: "700" },
+  { tag: t.heading, fontWeight: "600" },
   { tag: t.strong, fontWeight: "700" },
   { tag: t.emphasis, fontStyle: "italic" },
   { tag: t.strikethrough, textDecoration: "line-through" },

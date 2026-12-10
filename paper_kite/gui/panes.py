@@ -89,9 +89,9 @@ class Pane(QWidget):
         self.setObjectName("pane")
         strip = QWidget()
         strip.setObjectName("tabStrip")
-        strip.setFixedHeight(41)
+        strip.setFixedHeight(52)
         sl = QHBoxLayout(strip)
-        sl.setContentsMargins(0, 0, 8, 0)
+        sl.setContentsMargins(12, 0, 12, 0)
         sl.setSpacing(6)
         self.tabs = QTabBar()
         self.tabs.setTabsClosable(False)  # own close buttons, so their icon follows the theme
@@ -105,15 +105,14 @@ class Pane(QWidget):
         self.tabs.installEventFilter(self)  # an inactive tab shows its x only on hover
         self.tabs.setContextMenuPolicy(Qt.CustomContextMenu)
         self.tabs.tabBarClicked.connect(lambda _i: self.activated.emit(self))
-        sl.addWidget(self.tabs, 0, Qt.AlignBottom)
+        sl.addWidget(self.tabs, 0, Qt.AlignVCenter)
         sl.addStretch(1)
-        self.source_btn = icon_button(source_action, 30)
+        self.source_btn = icon_button(source_action, 30, 16)
+        self.source_btn.setObjectName("tool")
         self.split_btn = quiet_button("split", "Split view", 30)
-        self.split_btn.setObjectName("raised")
-        self.split_btn.setIconSize(QSize(18, 18))
+        self.split_btn.setObjectName("tool")
         self.more_btn = quiet_button("more", "More: history, export, print", 30)
-        self.more_btn.setObjectName("raised")
-        self.more_btn.setIconSize(QSize(18, 18))
+        self.more_btn.setObjectName("tool")
         for b in (self.source_btn, self.split_btn, self.more_btn):
             sl.addWidget(b)
         self.strip = strip
@@ -135,6 +134,15 @@ class Pane(QWidget):
         lay.addWidget(self.center, 1)
 
     # -- tabs -----------------------------------------------------------------------------------
+
+    def add_lead(self, act: QAction) -> None:
+        """A button at the far left of the toolbar (the first pane's sidebar toggle)."""
+        self.sidebar_btn = quiet_button("files", act.toolTip() or act.text(), 30)
+        self.sidebar_btn.setObjectName("tool")
+        self.sidebar_btn.setIconSize(QSize(16, 16))
+        self.sidebar_btn.clicked.connect(act.trigger)
+        self.strip.layout().insertWidget(0, self.sidebar_btn)
+        self.strip.layout().insertSpacing(1, 6)
 
     def rels(self) -> list[str]:
         return [self.tabs.tabData(i) for i in range(self.tabs.count())]
@@ -203,7 +211,7 @@ class Pane(QWidget):
         self.banner.icon.setPixmap(icons.icon("warning", role="banner_fg").pixmap(18, 18))
         for i in range(self.tabs.count()):
             self.tabs.setTabIcon(i, icons.icon("note", role="muted"))
-        for b in (self.split_btn, self.more_btn):
+        for b in (self.split_btn, self.more_btn) + ((self.sidebar_btn,) if hasattr(self, "sidebar_btn") else ()):
             b.setIcon(icons.icon(b.property("iconName")))
         self.sync_close_buttons()
 
@@ -218,3 +226,113 @@ class Pane(QWidget):
             self.center.setCurrentWidget(self.placeholder)
             self.source_btn.hide()  # rules: what does not apply is hidden, not greyed out
             self.more_btn.hide()
+
+
+class Footer(QWidget):
+    """The quiet line at the bottom of the card (in place of a status bar): the note's path on the
+    left, short messages over it for a few seconds, page / word count and save state on the right."""
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        from PyQt5.QtCore import QTimer
+
+        self.setObjectName("footer")
+        self.setFixedHeight(28)
+        self.lay = QHBoxLayout(self)
+        self.lay.setContentsMargins(16, 0, 12, 4)
+        self.lay.setSpacing(14)
+        self.message = QLabel("")
+        self.message.setObjectName("footerMsg")
+        self.lay.addWidget(self.message)
+        self.left: list = []
+        self.timer = QTimer(self)
+        self.timer.setSingleShot(True)
+        self.timer.timeout.connect(self.clearMessage)
+        self.message.hide()
+
+    # the parts of QStatusBar's interface the window uses
+    def addWidget(self, w, stretch: int = 0) -> None:  # noqa: N802
+        self.lay.insertWidget(len(self.left), w, stretch)
+        self.left.append(w)
+
+    def addPermanentWidget(self, w, stretch: int = 0) -> None:  # noqa: N802
+        self.lay.addWidget(w, stretch)
+
+    def setSizeGripEnabled(self, _on: bool) -> None:  # noqa: N802
+        pass
+
+    def showMessage(self, text: str, ms: int = 0) -> None:  # noqa: N802
+        for w in self.left:
+            w.hide()
+        self.message.setText(text)
+        self.message.show()
+        if ms:
+            self.timer.start(ms)
+
+    def clearMessage(self) -> None:  # noqa: N802
+        self.message.hide()
+        for w in self.left:
+            w.show()
+
+    def currentMessage(self) -> str:  # noqa: N802
+        return self.message.text() if self.message.isVisible() else ""
+
+
+class NavButton(QPushButton):
+    """A labelled row in the sidebar (icon + text), as in the reference design. The first one is a
+    white raised pill."""
+
+    def __init__(self, act: QAction, primary: bool = False, parent=None) -> None:
+        super().__init__(act.text(), parent)
+        self.act = act
+        self.setObjectName("navPrimary" if primary else "nav")
+        self.setIcon(act.icon())
+        self.setIconSize(QSize(16, 16))
+        self.setFixedHeight(34 if primary else 32)
+        self.setCursor(Qt.PointingHandCursor)
+        self.setToolTip(act.toolTip() if act.shortcut().toString() else "")
+        self.clicked.connect(act.trigger)
+
+    def defaultAction(self) -> QAction:  # noqa: N802
+        return self.act
+
+
+class ProfileCard(QFrame):
+    """Bottom of the sidebar: your picture (or initials), name and vault, in a white card. A click
+    opens a small menu."""
+
+    clicked = pyqtSignal()
+
+    def __init__(self, parent=None) -> None:
+        super().__init__(parent)
+        self.setObjectName("profileCard")
+        self.setCursor(Qt.PointingHandCursor)
+        self.setFixedHeight(48)
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(8, 6, 10, 6)
+        lay.setSpacing(10)
+        self.avatar = QLabel()
+        self.avatar.setObjectName("avatarDot")
+        self.avatar.setFixedSize(30, 30)
+        self.avatar.setAlignment(Qt.AlignCenter)
+        text = QVBoxLayout()
+        text.setSpacing(0)
+        self.name = QLabel("")
+        self.name.setObjectName("profileName")
+        self.sub = QLabel("")
+        self.sub.setObjectName("profileSub")
+        text.addWidget(self.name)
+        text.addWidget(self.sub)
+        self.chev = QLabel()
+        lay.addWidget(self.avatar)
+        lay.addLayout(text, 1)
+        lay.addWidget(self.chev)
+
+    def mousePressEvent(self, ev) -> None:  # noqa: N802
+        if ev.button() == Qt.LeftButton:
+            self.clicked.emit()
+        super().mousePressEvent(ev)
+
+    def text(self) -> str:
+        """The initials shown when there is no picture ("" with a picture)."""
+        return self.avatar.text()
