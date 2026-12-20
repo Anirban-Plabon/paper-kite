@@ -1,5 +1,12 @@
-.venv/
 __pycache__/
-*.pyc
+*.py[cod]
+*.egg-info/
+.venv/
+.test-env/
+node_modules/
+build/
+dist/*
+!dist/paper_kite-2.0.0-py3-none-any.whl
 .pytest_cache/
-editor_src/node_modules/
+.ruff_cache/
+.paperkite-trash/

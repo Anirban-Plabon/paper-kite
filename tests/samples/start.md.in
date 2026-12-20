@@ -1,0 +1,32 @@
+# Try Paper Kite
+
+This is your **test vault**. Edit this page or create a new one. Your changes stay here when you restart the test.
+
+> [!TIP] Try a slash command
+> Type `/` on a blank line to insert a block.
+
+## Things to try
+
+- [x] Open the sample vault
+- [ ] Edit a cell and drag its right edge
+- [ ] Split the editor and drag [Blocks](Examples/Blocks.md) into the other pane
+- [ ] Click the diagram in Blocks and change a label
+- [ ] Open Backlinks and follow the link from Blocks
+- [ ] Try a different font in Settings → Editor
+- [ ] Turn on Page view, then export a copy of this note
+
+## Field notes
+
+| Stop | What to look for | Time |
+| --- | --- | --- |
+| North jetty | Shorebirds | 07:00 |
+| Granite shelf | Tide pools | 08:30 |
+| Crescent beach | Sand patterns | 10:15 |
+
+## Scratch space
+
+Write something here and wait for **Saved**. Restart the test to check your changes.
+
+Try moving a new note onto **Examples**. Drop it on **Vault** to move it back. Hold Alt when dropping a note into the editor to insert a link.
+
+#test #fieldwork

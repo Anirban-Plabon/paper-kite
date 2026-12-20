@@ -1,0 +1,175 @@
+/* The search box and section picker stay put while the cards scroll. */
+.settings-open #inspector-body {
+  padding: 0; overflow-y: scroll; scroll-padding: 110px 0 18px; background: var(--aside);
+}
+.settings-panel {
+  --inset: 18px; --control: 47%; --card: var(--hover);
+  flex: none; min-width: 0; padding: 0 var(--inset) 26px; color: var(--body); font-size: 13px;
+}
+.settings-bar {
+  position: sticky; top: 0; z-index: 3; background: var(--aside); padding: 14px 0 12px;
+}
+/* Controls are white on the gray cards, set apart by fill alone; the border shows only for focus. */
+.settings-search,.color-pair,.setting-select,.setting-stepper,.settings-panel .profile-input {
+  height: 34px; border-radius: 8px; border: 1px solid transparent; background: var(--base);
+  min-width: 0; width: var(--control); display: flex; align-items: center; padding: 0 10px;
+  font-size: 13px; color: var(--body);
+}
+.settings-search { width: 100%; height: 36px; padding: 0 6px 0 10px; margin-bottom: 12px; color: var(--muted); background: var(--card) }
+.settings-query { flex: 1; min-width: 0; margin: 0 8px; color: var(--ink); user-select: text }
+.settings-query::placeholder { color: var(--muted) }
+.settings-empty { color: var(--muted); text-align: center; padding: 34px 0 }
+.settings-scope { display: flex; align-items: center; justify-content: space-between; color: var(--soft); margin: 3px 1px 6px }
+.setting-choices {
+  position: relative;
+  display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; padding: 3px; gap: 3px;
+  background: var(--hover); border-radius: 10px; min-width: 0;
+}
+.settings-nav { grid-template-columns: 1fr 1.36fr .85fr .75fr }
+.scope-picker { width: 62%; max-width: 202px }
+/* A switch in a row sits right of its label, like the other controls. */
+.setting-row > .setting-choices { flex: none; width: 56%; min-width: 138px }
+.icon-choices .choice-label { display: none }
+.icon-choices .setting-choice .icon,.narrow .icon-choices .setting-choice .icon { display: block; margin: 0 }
+.setting-choice { position: relative; height: 30px; font-size: 12.4px; font-weight: 490; color: var(--soft); border-radius: 7px }
+.setting-choice .icon { margin-right: 6px }
+.setting-choice[aria-pressed=true],.setting-choice[aria-pressed=true]:hover:not(:disabled) {
+  color: var(--accent-ink); background: transparent;
+}
+/* The gap matches the padding, so a hovered option stands as clear of the chosen one as of the edge. */
+.setting-choices::before {
+  content: ''; position: absolute; top: 3px; bottom: 3px; left: 0; border-radius: 7px;
+  width: var(--choice-width,0px); transform: translateX(var(--choice-left,0px));
+  background: var(--raised); box-shadow: 0 1px 3px rgba(22,26,40,.14);
+  transition: transform .2s ease, width .2s ease; pointer-events: none;
+}
+@media (prefers-reduced-motion: reduce) { .setting-choices::before { transition: none } }
+/* On dark, the raised fill barely differs from the track, so the chosen option takes a clearly lighter chip. */
+:root[data-theme=dark] .setting-choices::before { background: var(--down); box-shadow: 0 1px 3px rgba(0,0,0,.35) }
+.settings-section { margin-top: 24px }
+.settings-heading { margin: 0 3px 7px; font-size: 11.5px; font-weight: 600; letter-spacing: .01em; color: var(--soft) }
+/* Cards are set apart by their fill; their inputs and row dividers carry the lines. */
+.settings-content {
+  border: 1px solid transparent; background: var(--card); border-radius: 12px;
+  padding: 0 15px;
+}
+[data-theme=dark] .settings-panel { --card: #12151a }
+:root[data-theme=light] .settings-panel { --card: var(--chrome) }
+:root[data-theme=light] .setting-choices { background: var(--line) }
+:root[data-theme=light] .setting-choice[aria-pressed=true] { font-weight: 610 }
+.settings-content > :not([hidden]) ~ :not([hidden]) { border-top: 1px solid var(--line) }
+.setting-row {
+  width: 100%; display: flex; align-items: center; justify-content: space-between;
+  padding: 13px 0; min-height: 52px; text-align: left; white-space: normal;
+}
+.setting-label { min-width: 0; margin-right: 10px; line-height: 1.4; font-weight: 450; color: var(--body) }
+.settings-panel .profile-input,.setting-select,.color-pair,.setting-stepper { flex: none }
+/* Text boxes show focus by their caret alone. Only the select, a button, rings, and only for Tab navigation. */
+body.keyboard .setting-select:focus { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) }
+.settings-panel .setting-select { justify-content: space-between; padding: 0 9px 0 11px }
+.setting-select .icon { width: 14px; color: var(--muted) }
+.setting-stepper { padding: 0 2px; justify-content: space-between }
+.setting-stepper .icon-button { width: 29px; height: 28px; border-radius: 6px }
+.step-value {
+  text-align: center; font-variant-numeric: tabular-nums; flex: 1; min-width: 0;
+  color: var(--ink); user-select: text; appearance: textfield; -moz-appearance: textfield;
+}
+.step-value::-webkit-inner-spin-button,.step-value::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0 }
+button.toggle-setting { border-radius: 0; position: relative }
+button.toggle-setting:focus-visible,body.keyboard button.toggle-setting:focus { border-radius: 6px }
+button.toggle-setting:hover:not(:disabled) { background: transparent }
+button.toggle-setting:hover .setting-label { color: var(--accent-ink) }
+.setting-switch {
+  position: relative; flex: none; width: 36px; height: 20px; margin: 1px 2px; background: var(--down);
+  border-radius: 5px; transition: background-color .13s;
+}
+.setting-switch::after {
+  content:''; position: absolute; width: 16px; height: 16px; background: var(--raised); border-radius: 3px;
+  top: 2px; left: 2px; transition: transform .14s; box-shadow: 0 1px 2px #0002;
+}
+[aria-checked=true] .setting-switch { background: var(--accent) }
+[aria-checked=true] .setting-switch::after { transform: translateX(16px); background: var(--on-accent) }
+.setting-choices.theme { margin: 14px 0 }
+.accent-grid { display: grid; grid-template-columns: repeat(6,1fr); gap: 10px; padding: 16px 0 3px }
+.accent-grid button { height: 32px; border-radius: 7px; color: white; border: 1px solid transparent }
+.accent-grid .editor-option { color: var(--ink); border-color: var(--line) }
+.accent-grid .icon { visibility: hidden; stroke-width: 2.5 }
+.accent-grid [aria-pressed=true] .icon { visibility: visible }
+/* One edge per swatch: the check marks the chosen accent, and an editor swatch's own border turns
+   accent. No gap ring, which read as a second outline around the first. */
+.accent-grid .accent-option { border-color: #0002 }
+:root[data-theme=dark] .accent-grid .accent-option { border-color: #fff3 }
+.accent-grid .accent-option:hover:not(:disabled) { border-color: var(--ink) }
+.accent-grid .editor-option:hover:not(:disabled) { border-color: var(--stroke) }
+.accent-grid .editor-option[aria-pressed=true],.accent-grid .editor-option[aria-pressed=true]:hover:not(:disabled) {
+  border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent);
+}
+.accent-grid button:focus-visible,body.keyboard .accent-grid button:focus { outline: 2px solid var(--accent); outline-offset: 2px }
+.accent-grid .editor-option[aria-pressed=true],.accent-grid .editor-option:hover:not(:disabled) { color: var(--ink) }
+.accent-fields {
+  display: grid; grid-template-columns: repeat(auto-fit,minmax(116px,1fr));
+  gap: 10px; padding: 9px 0 15px;
+}
+.accent-fields .color-pair { width: 100% }
+.color-label {
+  display: flex; align-items: center; justify-content: space-between;
+  height: 22px; margin-bottom: 4px; font-size: 12px; font-weight: 500;
+}
+.color-label .reset-opposite { width: 22px; height: 22px }
+.color-well {
+  flex: none; -webkit-appearance: none; appearance: none; width: 18px; height: 18px;
+  flex: none; margin-right: 8px; cursor: pointer; border-radius: 4px; overflow: hidden;
+}
+.color-well::-webkit-color-swatch-wrapper { padding: 0 }
+.color-well::-webkit-color-swatch { border: 1px solid #8885; border-radius: 4px }
+.hex-value { width: 100%; min-width: 0; font: 12.5px var(--mono); user-select: text }
+.hex-value[aria-invalid=true] { color: var(--danger) }
+.vault-label {
+  width: var(--control); height: 30px; font-weight: 500; padding: 0 1px;
+  justify-content: flex-end; color: var(--soft);
+}
+.vault-label .icon { margin-left: 9px }
+.vault-count { font-size: 12.5px; color: var(--soft) }
+.restore-settings { width: 100%; height: 36px; margin: 9px 0; color: var(--soft); font-weight: 490 }
+.restore-settings .icon { margin-right: 8px }
+.access-row { display: grid; grid-template-columns: minmax(0,1fr) 46px 46px; align-items: center }
+.access-heading { padding: 0 16px 0 3px }
+.access-heading span:not(:first-child) { font-size: 11.5px; font-weight: 520; color: var(--muted); text-align: center }
+.file-format { padding: 7px 0 }
+.file-format-label {
+  display: flex; align-items: center; justify-content: flex-start; justify-self: stretch;
+  height: 32px; padding: 0 6px 0 2px; margin-left: -2px;
+  font-weight: 510; color: var(--body); border-radius: 6px; text-align: left; min-width: 0;
+}
+.file-format-label .icon { flex: none; color: var(--accent-ink); margin-right: 8px }
+.file-format-label .i-chevron-right { color: var(--muted); margin-right: 5px; transition: transform .14s }
+.file-format.open .i-chevron-right { transform: rotate(90deg) }
+.extension-count {
+  margin-left: 8px; flex: none; font-size: 11px; font-weight: 500; color: var(--muted);
+  padding: 0 6px; border-radius: 999px; background: var(--line);
+}
+.extension-rows { display: none; margin: 4px 0 2px 21px; padding-left: 10px }
+.file-format.open .extension-rows,.searching .extension-rows { display: block }
+.extension-row { height: 32px }
+.extension-row + .extension-row { border-top: 1px dashed var(--line) }
+.extension-row code { justify-self: start; font: 12px var(--mono); padding: 2px 6px; border-radius: 5px; background: var(--base) }
+/* A cell is a plain rounded box: filled when allowed, half filled when only some extensions are. */
+.access-cell {
+  justify-self: center; width: 15px; height: 15px; padding: 0; border-radius: 4px;
+  border: 0; background: var(--base); transition: background-color .12s;
+}
+/* Allowed is always green, whatever the accent color. */
+.access-cell:hover:not(:disabled) { background: var(--green-bg) }
+.access-cell[aria-checked=true],.access-cell[aria-checked=true]:hover:not(:disabled) { background: var(--green) }
+.access-cell[aria-checked=mixed],.access-cell[aria-checked=mixed]:hover:not(:disabled) {
+  background: linear-gradient(135deg,var(--green) 50%,var(--base) 50%);
+}
+.access-cell:focus-visible { outline: 2px solid var(--green); outline-offset: 2px }
+.access-cell:disabled { opacity: .4; cursor: default }
+.narrow .settings-panel { --inset: 10px; --control: 46%; font-size: 12.5px }
+.narrow .setting-choice { font-size: 11.5px }
+.narrow .setting-choice .icon { display: none }
+.narrow .settings-content { padding: 0 10px }
+.narrow .accent-grid { gap: 7px }
+.narrow .setting-stepper .icon-button { width: 23px }
+.narrow .settings-panel .setting-select,.narrow .color-pair { padding: 0 6px }

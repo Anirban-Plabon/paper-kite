@@ -1,0 +1,846 @@
+@font-face {
+  font-family: Inter;
+  src: url("fonts/InterVariable.woff2") format("woff2");
+  font-style: normal;
+  font-weight: 100 900;
+  font-display: swap;
+}
+@font-face {
+  font-family: Inter;
+  src: url("fonts/InterVariable-Italic.woff2") format("woff2");
+  font-style: italic;
+  font-weight: 100 900;
+  font-display: swap;
+}
+:root {
+  --ui: Inter, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+  --mono: "SFMono-Regular", Consolas, "Liberation Mono", monospace;
+  --note-font: var(--ui);
+  --note-size: 16px;
+  --leading: 1.7;
+  --measure: 760px;
+  /* Initial paint. Workspace colors are applied before the editor opens. */
+  --ink: #151619;
+  --body: #222326;
+  --muted: #65666a;
+  --base: #fff;
+  --accent: #111214;
+  --on-accent: #fff;
+  --shadow: 0 2px 6px rgba(26,23,48,.05), 0 10px 32px rgba(26,23,48,.1);
+  --control-shadow: 0 1px 2px rgba(35,33,48,.045);
+  --chrome: #f1f1f2;
+  --aside: #fcfcfc;
+  /* Depth: the editor sheet and its tab bar rise above the flat sidebar backdrop. */
+  --sheet-shadow: 0 0 0 1px rgba(22,26,40,.05), 0 1px 2px rgba(22,26,40,.06),
+    0 6px 16px -6px rgba(22,26,40,.12), 0 18px 42px -14px rgba(22,26,40,.18);
+}
+:root,#panes[data-theme=light] {
+  --danger: #c03844;
+  --danger-bg: #fff0f1;
+  --green: #19775f;
+  --green-bg: #ebf7f2;
+  --blue: #306cae;
+  --blue-bg: #edf5ff;
+  --amber: #9a5c0b;
+  --amber-bg: #fff6df;
+  --pink: #b4427e;
+  --pink-bg: #fbeaf4;
+  --lilac-bg: #e9e0fd;
+  --sky-bg: #dff3fe;
+  --peach-bg: #fed6cd;
+  --mint-bg: #ccf6de;
+  --butter-bg: #ffefce;
+  --periwinkle-bg: #cdd4fe;
+  --violet: #7444d4;
+  --violet-bg: #f3eefe;
+  --folder: #3786d8;
+  --on-green: #ffffff;
+  /* Sidebar icon tiles need distinct fills against the workspace chrome. */
+  --blue-tab: #dcedff;
+  --violet-tab: #e8defb;
+  --green-tab: #d3f1e6;
+}
+:root {
+  --top: 56px;
+  --frame: 12px;
+  --bar: 52px;
+  --left-size: 258px;
+  --right-size: 254px;
+}
+:root[data-theme=dark],#panes[data-theme=dark] {
+  color-scheme: dark;
+  --shadow: 0 2px 8px rgba(0,0,0,.16), 0 12px 42px rgba(0,0,0,.32);
+  --control-shadow: 0 1px 2px rgba(0,0,0,.14);
+  --sheet-shadow: 0 0 0 1px rgba(255,255,255,.06), 0 1px 2px rgba(0,0,0,.32),
+    0 8px 20px -8px rgba(0,0,0,.45), 0 22px 50px -16px rgba(0,0,0,.6);
+  --danger: #ff909a;
+  --danger-bg: #422b34;
+  --green: #70d7b7;
+  --green-bg: #203a34;
+  --blue: #8dbffd;
+  --blue-bg: #24344a;
+  --amber: #f0c16c;
+  --amber-bg: #403522;
+  --pink: #f5a4cc;
+  --pink-bg: #432b3b;
+  --lilac-bg: #39324d;
+  --sky-bg: #243b4a;
+  --peach-bg: #482c30;
+  --mint-bg: #203e36;
+  --butter-bg: #443721;
+  --periwinkle-bg: #31395a;
+  --violet: #c297ff;
+  --violet-bg: #342b4d;
+  --folder: #62a8f5;
+  --on-green: #10231d;
+  --blue-tab: #293e57;
+  --violet-tab: #403553;
+  --green-tab: #25463f;
+}
+:root[data-width=wide] { --measure: 1000px }
+:root[data-width=full] { --measure: 100vw }
+
+* { box-sizing: border-box }
+[hidden] { display: none !important }
+html, body { width: 100%; height: 100%; margin: 0; overflow: hidden }
+body {
+  font: 13px/1.45 var(--ui);
+  font-feature-settings: "cv05";
+  font-optical-sizing: none;
+  color: var(--ink);
+  letter-spacing: -.011em;
+  background: var(--base);
+  -webkit-font-smoothing: antialiased;
+  user-select: none;
+}
+body.switching #workspace { pointer-events: none; opacity: .68 }
+html { text-size-adjust: 100% }
+::selection { background: var(--selection); color: inherit }
+::-webkit-scrollbar { width: 10px; height: 10px }
+::-webkit-scrollbar-track, ::-webkit-scrollbar-corner { background: transparent }
+::-webkit-scrollbar-thumb {
+  background: var(--stroke);
+  border: 2.5px solid transparent;
+  border-radius: 10px;
+  background-clip: padding-box;
+}
+::-webkit-scrollbar-thumb:hover { background-color: var(--faint) }
+/* The right resize handle straddles the note's edge by 2px. Note scrollbars keep their 5px thumb
+   but end 2px further in, so the thumb clears the handle by its own 2.5px inset. */
+#panes ::-webkit-scrollbar:vertical { width: 12px }
+#panes ::-webkit-scrollbar-thumb:vertical { border-right-width: 4.5px }
+h1,h2,h3,p { margin: 0 }
+button, input, textarea, select {
+  color: inherit; font: inherit; letter-spacing: inherit; border: none; margin: 0;
+  outline: 0; background: transparent; padding: 0;
+}
+button {
+  display: inline-flex; align-items: center; justify-content: center;
+  border-radius: 8px; cursor: pointer; white-space: nowrap;
+  transition: background-color .11s, color .11s, box-shadow .11s;
+}
+button:disabled { opacity: .38; cursor: default }
+button:hover:not(:disabled) { background-color: var(--hover); color: var(--ink) }
+button:active:not(:disabled) { background-color: var(--down) }
+button:focus-visible { outline: 2px solid var(--accent); outline-offset: -2px }
+body.keyboard button:focus { outline: 2px solid var(--accent); outline-offset: -2px }
+body.keyboard .btn.primary:focus,body.keyboard .block-done:focus { outline-color: var(--on-accent); outline-offset: -4px }
+button .icon { pointer-events: none }
+.icon { stroke: currentColor; stroke-width: 1.75; stroke-linecap: round; stroke-linejoin: round; fill: none; flex-shrink: 0; vertical-align: middle }
+.icon-button { width: 30px; height: 30px; color: var(--icon); flex-shrink: 0; border-radius: 6px }
+.icon-button.small { width: 24px; height: 24px }
+.icon-button.active,.tool.active { color: var(--accent-ink); background: var(--accent-soft) }
+.btn {
+  height: 35px; padding: 0 14px; border: 1px solid transparent;
+  font-weight: 540; border-radius: 7px; font-size: 13px;
+}
+.btn .icon { margin-right: 6px; stroke-width: 2 }
+.btn.primary, .btn.destructive {
+  color: var(--on-accent); background: var(--accent);
+  box-shadow: 0 1px 2px rgba(32,25,70,.13), inset 0 1px 0 rgba(255,255,255,.12);
+  border-color: transparent;
+}
+.btn.primary:hover:not(:disabled) { color: var(--on-accent); background: var(--accent-hover) }
+.btn.destructive { background: #bd3745; color: white }
+.btn.destructive:hover:not(:disabled) { background: #ae2835; color: white }
+.btn.secondary { border: 1px solid var(--stroke); color: var(--body); background: var(--raised) }
+.row { display: flex; align-items: center }
+.row-button {
+  min-width: 0; width: 100%; height: 34px; justify-content: flex-start; text-align: left;
+  padding: 0 9px; color: var(--soft); font-weight: 460;
+}
+.row-button .icon { margin-right: 10px; color: var(--icon) }
+.row-button .label { flex: 1 }
+kbd { font: 450 11px var(--ui); letter-spacing: -.02em; color: var(--muted); margin-left: 6px; white-space: nowrap }
+.truncate { min-width: 0; overflow: hidden; white-space: nowrap; text-overflow: ellipsis }
+.flex-space { flex: 1; min-width: 1px }
+.separator { display: inline-block; flex-shrink: 0; width: 1px; height: 17px; margin: 0 8px; background: var(--line) }
+.danger { color: var(--danger) !important }
+button.danger:hover:not(:disabled) { background-color: var(--danger-bg) }
+
+#starting { position: fixed; top: 0; right: 0; bottom: 0; left: 0; display: flex; align-items: center; justify-content: center; flex-direction: column; color: var(--muted); background: var(--base) }
+#starting img { margin-bottom: 12px }
+.startup-error { max-width: 440px; color: var(--ink); font-size: 18px }
+.startup-error div { margin-top: 10px; color: var(--soft); font-size: 14px }
+#workspace {
+  display: grid; height: 100vh; grid-template-columns: var(--left-size) minmax(0,1fr);
+  grid-template-rows: 100%; overflow: hidden; padding-right: var(--frame);
+  background: linear-gradient(to bottom,var(--backdrop),var(--backdrop-end,var(--backdrop)));
+}
+#sheet {
+  --tab-space: 10px;
+  position: relative; grid-column: 2; display: grid; grid-template-columns: minmax(0,1fr) var(--right-size);
+  grid-template-rows: auto minmax(0,1fr); min-width: 0; min-height: 0;
+  margin: var(--frame) 0; background: var(--chrome); border-radius: 8px; overflow: hidden;
+  box-shadow: var(--sheet-shadow);
+}
+#sidebar,#main,#inspector { min-width: 0; min-height: 0; display: flex; flex-direction: column; position: relative }
+/* The sidebar shows the workspace gradient through it; floating, it needs its own. */
+#sidebar { grid-column: 1; background: transparent; color: var(--ink) }
+.overlay-left #sidebar { background: linear-gradient(to bottom,var(--backdrop),var(--backdrop-end,var(--backdrop))) }
+.i-paper-kite { stroke: none }
+.i-paper-kite path:first-child { fill: var(--brand) }
+.i-paper-kite path:last-child { fill: var(--brand-opposite) }
+#main {
+  display: grid; grid-template: auto minmax(0,1fr) auto / auto minmax(0,1fr) auto;
+  grid-area: 2 / 1; background: var(--chrome); overflow: hidden }
+/* Resolve these colors outside #panes, which has its own editor palette. */
+#workspace {
+  --gutter-bg: var(--chrome);
+  --gutter-ink: var(--muted);
+  --gutter-line: var(--line);
+  --gutter-active: var(--accent-soft);
+  --gutter-active-ink: var(--accent-ink);
+}
+#inspector { grid-area: 2 / 2; background: var(--aside) }
+.resize-rail { position: absolute; top: 0; bottom: 0; width: 7px; z-index: 10; cursor: col-resize }
+#resize-left { right: 0; transform: translateX(50%) }
+#resize-right { left: 0; transform: translateX(-50%) }
+#resize-left,#resize-right { width: 12px; touch-action: none }
+.resize-rail::after {
+  content: ''; position: absolute;
+  top: calc(50% - 24px); bottom: auto; height: 48px; width: 4px; border-radius: 3px; left: calc(50% - 2px);
+  background: var(--stroke); transition: background .15s, height .15s, top .15s;
+}
+#resize-left:hover::after,#resize-right:hover::after,#resize-left.resizing::after,#resize-right.resizing::after {
+  background: var(--workspace-accent); height: 68px; top: calc(50% - 34px);
+}
+.split-rail:hover::after { background: var(--accent) }
+
+
+body.dragging * { cursor: inherit !important; user-select: none !important }
+.top-line {
+  height: var(--top); display: flex; flex-shrink: 0; align-items: center;
+  border-bottom: 1px solid var(--line);
+}
+
+/* Vault navigation */
+#brand {
+  /* Reserve the side padding, two gaps and the 32px sidebar toggle. */
+  --mark-height: min(20px, calc((var(--left-size) - 77px) / var(--brand-ratio,8)));
+  padding: 0 16px; height: var(--bar); margin: calc(2 * var(--frame)) 0 var(--frame); border: 0;
+}
+.logo { width: var(--mark-height); height: 32px; margin-right: 7px }
+.wordmark {
+  height: var(--mark-height); margin-right: auto; color: #000; white-space: nowrap;
+  font: 650 calc(var(--mark-height) / var(--cap-ratio,.73))/0 var(--note-font);
+  letter-spacing: -.035em;
+}
+/* Place both font baselines at the bottom of the visible square mark. */
+.wordmark::before { content: ""; display: inline-block; height: 100% }
+:root[data-theme=dark] .wordmark { color: #fff }
+.wordmark-kite { font-family: var(--code-font,var(--mono)); color: var(--brand); letter-spacing: -.025em }
+#toggle-left { margin-left: 6px }
+#toggle-left,#toggle-right { width: 32px; height: 32px }
+#right-toggle { display: flex; margin-left: var(--frame) }
+#primary, #utilities, #profile { padding: 0 16px; flex: none }
+.nav-label,.tree-section-title,.section-title,.menu-label {
+  color: var(--muted); font-weight: 490; font-size: 11.8px; letter-spacing: -.003em;
+}
+.nav-label { margin: 4px 0 8px 8px }
+.action-group {
+  display: grid; grid-template-columns: repeat(3,minmax(0,1fr));
+  grid-column-gap: 5px;
+}
+.sidebar-action {
+  height: 32px; font-size: 11.7px; font-weight: 510; border-radius: 7px; color: var(--soft);
+}
+.sidebar-action .icon { margin-right: 4px; width: 15px; height: 15px }
+.action-group .sidebar-action:hover:not(:disabled) { background: var(--hover); color: var(--ink) }
+#sidebar.narrow .sidebar-action .label { display: none }
+#sidebar.narrow .sidebar-action .icon { margin: 0; width: 17px; height: 17px }
+
+/* The search and vault boxes are white fields on the gray sidebar. The fused pairs beside them
+   share an accent wash and split their halves with a short divider, like the Settings tab. */
+.primary-row { display: flex; align-items: center; gap: 6px }
+.search-button.sidebar-action, .vault-choice.sidebar-action {
+  flex: 1; min-width: 0; justify-content: flex-start; padding: 0 6px 0 9px;
+  font-size: 12.5px; font-weight: 450; color: var(--muted); background: var(--raised);
+}
+.vault-choice.sidebar-action { color: var(--body); font-weight: 510 }
+.search-button.sidebar-action:hover:not(:disabled), .vault-choice.sidebar-action:hover:not(:disabled) {
+  color: var(--ink); background: var(--raised); box-shadow: var(--control-shadow);
+}
+.search-button .icon, .vault-choice .icon { margin-right: 7px; color: var(--icon) }
+.search-button .label, .vault-choice .label { flex: 1; min-width: 0; text-align: left }
+.vault-choice .i-chevrons-up-down { margin: 0 0 0 6px; color: var(--muted) }
+.search-key {
+  margin-left: 6px; padding: 0 5px; height: 18px; line-height: 18px; border-radius: 4px;
+  background: var(--hover); font-size: 10.5px; color: var(--muted);
+}
+#sidebar.narrow .search-button .label, #sidebar.narrow .vault-choice .label { display: block }
+#sidebar.narrow .search-button .icon, #sidebar.narrow .vault-choice .icon { margin-right: 7px; width: 15px; height: 15px }
+#sidebar.narrow .search-key, #sidebar.narrow .vault-choice .i-chevrons-up-down { display: none }
+/* Two-part controls share a tint and divider. Only the vault sidebar raises a selected half. */
+.split-button, .settings-tab {
+  display: flex; flex: none; align-items: center; height: 32px; padding: 2px; border-radius: 7px;
+  background: var(--accent-soft); color: var(--accent-ink);
+}
+.split-button .sidebar-action { position: relative; width: 32px; height: 100%; padding: 0; color: var(--accent-ink); border-radius: 5px }
+.split-button .sidebar-action .icon { margin: 0 }
+.split-button .sidebar-action:hover:not(:disabled) { color: var(--accent-ink); background: var(--accent-faint) }
+.split-button .sidebar-action + .sidebar-action::before, .settings-tab .icon-button::before {
+  content: ''; position: absolute; left: 0; top: calc(50% - 8px); height: 16px; width: 1px;
+  background: currentColor; opacity: .4;
+}
+.split-button .sidebar-action.active,.split-button .sidebar-action.active:hover:not(:disabled) {
+  background: var(--raised); color: var(--accent-ink); box-shadow: var(--control-shadow);
+}
+.split-button .active::before,.split-button .active + .sidebar-action::before { display: none }
+/* On the dark wash a 40% divider all but vanishes, so it is drawn stronger there. */
+:root[data-theme=dark] .split-button .sidebar-action + .sidebar-action::before,
+:root[data-theme=dark] .settings-tab .icon-button::before { opacity: .75 }
+#navigation {
+  min-height: 0; flex: 1; padding: 14px 16px 19px; overflow: hidden auto; margin-bottom: 4px;
+  scroll-padding: 12px 0 17px;
+  -webkit-mask-image: linear-gradient(transparent,black 12px,black calc(100% - 17px),transparent);
+  mask-image: linear-gradient(transparent,black 12px,black calc(100% - 17px),transparent);
+}
+#navigation::-webkit-scrollbar,#inspector-body::-webkit-scrollbar { width: 6px }
+.note-count {
+  padding: 0 5px; min-width: 19px; height: 19px; margin-left: 7px; border-radius: 5px;
+  font-size: 10.5px; line-height: 19px; font-weight: 560;
+  color: var(--soft); background: var(--down); font-variant-numeric: tabular-nums;
+}
+.tree-section + .tree-section { margin-top: 14px }
+.tree-heading,.tree-section-title,.tree-row { display: flex; align-items: center }
+.tree-heading { padding: 0 4px; margin-bottom: 4px }
+.tree-section-title { height: 24px; margin-right: auto; padding: 0 7px 0 1px }
+.tree-section-title .icon { margin-right: 5px }
+.tree-heading .icon-button + .icon-button { margin-left: 2px }
+.tree-row {
+  position: relative; margin: 1px 0; border-radius: 8px; height: 34px; font-weight: 470;
+  color: var(--soft); --offset: min(var(--indent), max(0px, var(--left-size) - 175px));
+}
+.tree-row:hover,.tree-row.chosen { background: var(--hover) }
+.tree-row .tree-item {
+  flex: 1; min-width: 0; padding: 0 9px 0 calc(12px + var(--offset)); height: 100%;
+  justify-content: flex-start; text-align: left; border-radius: inherit;
+}
+.tree-row.folder .tree-item { padding-left: calc(4px + var(--offset)); font-weight: 510 }
+.tree-row .tree-item .icon { color: var(--icon); margin-right: 10px }
+.tree-row .tree-item .i-star { color: var(--amber); fill: var(--amber); stroke-width: 1.65 }
+.tree-row.folder .tree-item .icon:first-child { margin-right: 4px; color: var(--muted) }
+.tree-row.folder .i-folder, .tree-row.folder .i-folder-open { color: var(--folder) }
+.tree-row .tree-item:hover:not(:disabled) { background: transparent }
+.tree-options { opacity: 0; pointer-events: none; margin-right: 6px }
+.tree-row:hover .tree-options, .tree-row:focus-within .tree-options, .tree-options[aria-expanded=true] {
+  opacity: 1; pointer-events: auto;
+}
+.tree-row.current::before, .tree-row:hover::before {
+  content: ''; position: absolute; top: 5px; bottom: 5px; left: -8px;
+  width: 4px; background: var(--workspace-accent); border-radius: 3px;
+}
+.tree-row .tree-options:hover:not(:disabled) { background: var(--down) }
+.tree-row.current { background: var(--page-base); color: var(--accent-ink) }
+.tree-row.current .tree-item:hover:not(:disabled),.tree-row.current .tree-item .icon { color: var(--accent-ink) }
+.tree-row.nested .tree-item { padding-left: calc(24px + var(--offset)) }
+.tree-row.nested.folder .tree-item { padding-left: calc(7px + var(--offset)) }
+.empty-tree { font-size: 12.5px; margin-left: 10px; color: var(--muted); padding: 6px }
+#utilities { position: relative; padding-top: 10px }
+#utilities .active .icon { color: var(--accent-ink) }
+#profile { padding-top: 14px; padding-bottom: 16px }
+.account { padding: 6px 8px; width: 100%; justify-content: flex-start; border-radius: 7px }
+.avatar {
+  display: flex; align-items: center; justify-content: center; width: 34px; height: 34px;
+  background: var(--accent); color: var(--on-accent); flex: none;
+  font-size: 12.5px; font-weight: 620; border-radius: 50%;
+}
+.avatar { background: var(--periwinkle-bg); color: var(--ink) }
+.profile-text { flex: 1; min-width: 0; text-align: left; margin: 0 9px 0 10px }
+.profile-name { font-weight: 570; color: var(--body) }
+.profile-caption { color: var(--muted); font-size: 11px; margin-top: 1px }
+.account .icon { color: var(--muted) }
+
+
+/* The collapsed sidebar retains the same controls and keyboard order. */
+.rail #navigation, .rail #resize-left, .rail .wordmark, .rail #sidebar .label, .rail #sidebar kbd,
+.rail .profile-text, .rail .account .icon, .rail .nav-label { display: none }
+.rail #brand, .rail #primary, .rail #utilities, .rail #profile {
+  display: flex; align-items: center; flex-direction: column; margin: 0; padding: 0;
+}
+.rail #brand { height: auto; padding: calc(2 * var(--frame) + (var(--bar) - 32px) / 2) 0 8px }
+.rail #brand .icon-button { margin: 0; order: -1 }
+.rail .logo { display: none }
+.rail .action-group { display: flex; flex-direction: column; background: none; padding: 0 }
+.rail .primary-row { flex-direction: column; gap: 4px; height: auto }
+.rail .split-button { flex-direction: column; height: auto }
+.rail .search-button.sidebar-action, .rail .vault-choice.sidebar-action { background: none }
+.rail .search-key, .rail .vault-choice .i-chevrons-up-down { display: none !important }
+.rail .split-button .sidebar-action + .sidebar-action::before { top: 0; left: calc(50% - 8px); width: 16px; height: 1px }
+.rail #sidebar .search-button .label, .rail #sidebar .vault-choice .label { display: none }
+.rail #sidebar .search-button .icon, .rail #sidebar .vault-choice .icon { margin: 0; width: 18px; height: 18px }
+.rail #sidebar .sidebar-action, .rail #profile .account {
+  width: 36px; height: 36px; padding: 0; flex: none; justify-content: center; border-radius: 6px;
+}
+.rail #sidebar button .icon, .rail #sidebar .sidebar-action .icon { margin: 0; width: 18px; height: 18px }
+.rail #utilities { margin-top: auto; padding: 9px 0 }
+.rail #sidebar .split-button .sidebar-action { width: 32px; height: 32px; margin-top: 0; border-radius: 5px }
+.rail .sidebar-action { margin-top: 4px }
+.rail #profile { padding: 12px 0 }
+.overlay-right #sheet { grid-template-columns: minmax(0,1fr) 0 }
+.overlay-left#workspace { grid-template-columns: 48px minmax(0,1fr) }
+.overlay-left #sidebar, .overlay-right #inspector {
+  position: absolute; grid-area: auto; top: 0; bottom: 0; z-index: 30; box-shadow: var(--shadow);
+}
+.overlay-left #sidebar { left: 0; width: var(--left-size); border-radius: 0 16px 16px 0 }
+.overlay-right #inspector { right: 0; top: calc(var(--bar) + var(--frame)); width: min(var(--right-size),100%); border-radius: 14px 0 0 14px; overflow: hidden }
+
+/* Tab strip, formatting and split panes */
+#header-row {
+  grid-area: 1 / 1 / 2 / -1; display: flex; align-items: center; min-width: 0;
+  margin: var(--frame) var(--frame) 0;
+}
+#topbar {
+  min-width: 0; flex: 1; background: var(--base);
+  height: var(--bar); padding: var(--tab-space);
+  border: 1px solid var(--line); border-radius: 9px;
+}
+.right-rail #header-row { margin-right: 0 }
+.right-rail #right-toggle { flex: 0 0 var(--right-size); margin-left: 0; justify-content: center }
+.right-rail #topbar { border-bottom-right-radius: 0 }
+.right-rail #main { border-right: 1px solid var(--line) }
+#navigation-actions, #workspace-actions { gap: var(--tab-space) }
+#navigation-actions:not(:empty) { margin-right: var(--tab-space) }
+#navigation-actions .history { width: 28px }
+#workspace-actions { margin-left: var(--tab-space) }
+#workspace-actions .icon-button { color: var(--icon) }
+.mode-tool[aria-pressed=true] { background: var(--accent-soft); color: var(--accent-ink) }
+.starred .icon { color: var(--amber); fill: var(--amber) }
+#tab-groups { flex: 1; display: flex; height: 100%; min-width: 0 }
+.tab-group { display: flex; align-items: center; min-width: 0; width: 100% }
+.tab-group + .tab-group { border-left: 1px solid var(--line); padding-left: 6px }
+.split .tab-group:first-child { flex: 0 0 var(--tab-split); padding-right: 5px }
+.split .tab-group + .tab-group { flex: 1 }
+.tab-strip { display: flex; align-items: stretch; flex: 0 1 auto; height: 30px; min-width: 0; overflow-x: auto; overflow-y: hidden }
+.tab-strip::-webkit-scrollbar { display: none }
+.tab {
+  display: flex; position: relative; min-width: min(110px,100%); max-width: min(238px,100%); height: 100%;
+  align-items: center; padding: 0 6px 0 12px;
+  border-radius: 7px;
+  font-size: 12.6px; font-weight: 450; flex: 0 1 auto; color: var(--soft);
+}
+.tab + .tab { margin-left: var(--tab-space) }
+.tab.moving { opacity: .6 }
+#topbar .tab.drop-before { box-shadow: inset 2px 0 var(--accent) }
+#topbar .tab.drop-after { box-shadow: inset -2px 0 var(--accent) }
+#topbar .tab:hover { background: var(--hover) }
+.tab.selected { flex-shrink: 0; color: var(--ink) }
+/* In a split, only the active pane's tab carries the accent. */
+#topbar .tab-group:not(.active) .tab.selected { background: var(--hover); color: var(--soft) }
+.tab.selected .tab-open .icon { color: var(--accent-ink) }
+.tab-open { height: 100%; flex: 1; min-width: 0; justify-content: flex-start }
+.tab-open .icon { margin-right: 8px; color: var(--icon) }
+button.tab-open:hover:not(:disabled) { background: transparent }
+.tab-close { width: 21px; height: 21px; margin-left: 9px; color: var(--muted); opacity: 0 }
+.tab.selected .tab-close,.tab:hover .tab-close,.tab:focus-within .tab-close,.tab.dirty .tab-close { opacity: 1 }
+.under-770 .tab:not(.selected):not(:hover):not(:focus-within):not(.dirty) .tab-close { width: 0; margin-left: 0 }
+.tab.dirty:not(:hover) .tab-close::before { content:''; height: 6px; width: 6px; border-radius: 100%; background: var(--amber) }
+.tab.dirty:not(:hover) .tab-close .icon { display: none }
+.tab-strip:not(:empty) + .new-tab { margin-left: var(--tab-space) }
+
+/* Color has three levels. Utility controls are neutral glyphs with no fill or ring until
+   hovered. The editor's primary action (Insert) is filled with the accent.
+   Only tools whose color describes their result (Highlight, Link) or an on/off state
+   (Favorite, Split, Page view) get a hue of their own. */
+#topbar .icon-button:not(.tab-close), #toggle-left, #toggle-right, .sidebar-action,
+#toolbar .tool, #toolbar .grid-actions .icon-button, .tree-heading .icon-button, .tab {
+  background: transparent; box-shadow: none;
+}
+#toggle-left,#toggle-right,.tree-heading .icon-button { color: var(--icon) }
+.sidebar-action.active { color: var(--accent-ink); background: var(--accent-soft) }
+
+/* Level 1: Insert is the one filled primary action. */
+body.keyboard #toolbar .tool.insert:focus {
+  outline-color: var(--on-accent); outline-offset: -4px;
+}
+
+/* Level 2: the icon color matches what the tool produces. */
+#toolbar .tool { color: var(--icon) }
+#toolbar [data-action=link] { color: var(--blue) }
+#toolbar [data-action=highlight] { color: var(--amber) }
+
+/* Selected tabs and tools that are switched on. */
+#topbar .tab.selected,#toolbar .tool.active,#topbar .icon-button.active,#topbar .icon-button[aria-pressed=true] {
+  background: var(--accent-soft); box-shadow: none;
+}
+#toolbar .tool.active,#topbar .icon-button.active,#topbar .icon-button[aria-pressed=true] { color: var(--accent-ink) }
+#topbar .icon-button:hover:not(:disabled),#toolbar .tool:hover:not(:disabled),
+#toolbar .grid-actions .icon-button:hover:not(:disabled),
+#toggle-left:hover,#toggle-right:hover,.tree-heading .icon-button:hover {
+  background: var(--hover); box-shadow: none;
+}
+#toolbar .tool.insert {
+  padding: 0 9px; color: var(--on-accent); background: var(--accent);
+  box-shadow: 0 1px 2px rgba(32,25,70,.13), inset 0 1px 0 rgba(255,255,255,.12);
+  border-radius: 7px; font-weight: 540;
+}
+#toolbar .insert .i-chevron-down { color: inherit; margin-left: 6px }
+#toolbar .insert .i-plus { stroke-width: 2 }
+#toolbar .tool.insert:hover:not(:disabled),#toolbar .tool.insert[aria-expanded=true] {
+  background: var(--accent-hover); color: var(--on-accent);
+  box-shadow: 0 1px 2px rgba(32,25,70,.13), inset 0 1px 0 rgba(255,255,255,.12);
+}
+#toolbar[aria-orientation=vertical] .tool.insert { padding: 0 }
+.line-count { white-space: nowrap; font-variant-numeric: tabular-nums; margin: 0 9px }
+
+#toolbar {
+  position: relative; z-index: 9; overflow: auto;
+  grid-area: 1 / 1 / 2 / 4; display: flex; align-items: center; min-width: 0;
+  height: var(--top); padding: 0 15px; color: var(--soft); background: var(--chrome);
+  border-bottom: 1px solid var(--line);
+}
+#toolbar::-webkit-scrollbar { width: 4px; height: 4px }
+#toolbar .toolbar-grip {
+  flex: none; width: 22px; height: 30px; border-radius: 7px;
+  cursor: grab; touch-action: none; color: var(--muted);
+}
+#toolbar[data-side=top] { padding-left: var(--frame) }
+#toolbar[data-side=top] .toolbar-grip { margin-right: 4px }
+#toolbar[data-side=top] .i-pilcrow { display: none }
+#toolbar[data-side=left] { grid-area: 2 / 1; border-right: 1px solid var(--line) }
+#toolbar[data-side=right] { grid-area: 2 / 3; border-left: 1px solid var(--line) }
+#toolbar[aria-orientation=vertical] {
+  flex-direction: column; width: var(--top); height: auto; min-height: 0;
+  padding: 0 0 var(--frame); border-bottom: 0;
+}
+#toolbar[aria-orientation=vertical] .toolbar-grip {
+  --grip-height: 22px;
+  width: 30px; height: var(--grip-height); margin-bottom: 4px;
+  /* Center with the inspector tabs beside it. */
+  margin-top: calc((var(--top) - var(--grip-height)) / 2);
+}
+#toolbar[aria-orientation=vertical] .toolbar-grip .icon { transform: rotate(90deg) }
+#toolbar[aria-orientation=vertical] .undo-group,
+#toolbar[aria-orientation=vertical] .grid-actions { flex-direction: column; flex-shrink: 0 }
+#toolbar[aria-orientation=vertical] .separator { width: 19px; height: 1px; margin: 4px 0 }
+#toolbar[aria-orientation=vertical] .tool { width: 32px; justify-content: center; padding: 0; margin: 1px 0 }
+#toolbar[aria-orientation=vertical] .active-block,
+#toolbar[aria-orientation=vertical] .type-name,
+#toolbar[aria-orientation=vertical] .insert-label,
+#toolbar[aria-orientation=vertical] .i-chevron-down { display: none }
+/* Keep all three drop areas outside the editor until the pointer is released. */
+#main.docking {
+  grid-template: var(--top) minmax(0,1fr) auto / var(--top) minmax(0,1fr) var(--top);
+  cursor: grabbing;
+}
+#main.docking #toolbar { visibility: hidden }
+#main.docking #panes { overflow: hidden; pointer-events: none }
+.toolbar-docks { grid-area: 1 / 1 / 3 / 4; position: relative; z-index: 10; pointer-events: none }
+.dock-target {
+  position: absolute;
+}
+.dock-target.top { top: 0; left: 0; right: 0; height: var(--top); border-bottom: 1px dashed var(--stroke) }
+.dock-target.left,.dock-target.right { top: var(--top); bottom: 0; width: var(--top) }
+.dock-target.left { left: 0; border-right: 1px dashed var(--stroke) }
+.dock-target.right { right: 0; border-left: 1px dashed var(--stroke) }
+.dock-target.active { border-color: var(--accent) }
+.dock-preview {
+  position: absolute; top: 0; left: 0; display: flex; padding: 5px;
+  color: var(--soft); background: var(--base); border: 1px solid transparent;
+  border-radius: 10px; box-shadow: var(--shadow); will-change: transform;
+}
+.dock-preview.vertical { flex-direction: column }
+.dock-icon { width: 30px; height: 30px; display: grid; place-items: center; margin: 2px }
+.dock-icon + .dock-icon { background: var(--surface); border-radius: 6px }
+.dock-preview.vertical .i-grip-vertical { transform: rotate(90deg) }
+#toolbar .tool { border-radius: 6px; min-width: 29px; height: 30px; margin: 0 2px; flex-shrink: 0; font-size: 12.5px }
+#toolbar .i-bold { stroke-width: 2.5 }
+#toolbar .block-type { width: 94px; padding: 0 7px; font-weight: 520; justify-content: space-between }
+.insert-label { margin-left: 5px }
+#toolbar .i-chevron-down { color: var(--muted) }
+.active-block { display: flex; align-items: center; color: var(--accent-ink); font-size: 12.6px; font-weight: 570; padding: 0 8px }
+.active-block .icon { margin-right: 8px }
+#toolbar .copy-block { padding: 0 7px }
+#toolbar .copy-block .icon { margin-right: 3px }
+#panes { background: var(--base); color: var(--ink); grid-area: 2 / 2; min-width: 0; min-height: 0; position: relative; display: flex }
+.pane { width: 100%; position: relative; height: 100%; overflow: hidden }
+.split .pane:first-child { width: var(--split) }
+.split .pane:last-child { flex: 1; min-width: 0; border-left: 1px solid var(--line) }
+.split-rail { left: calc(var(--split) - 3px) }
+.empty-editor { height: 100%; display: flex; align-items: center; justify-content: center; flex-direction: column; padding-bottom: 8% }
+.empty-editor h1 { font-size: 23px; letter-spacing: -.04em; font-weight: 640 }
+.empty-logo { width: 62px; margin-bottom: 12px }
+.empty-action-list { width: 246px; margin-top: 24px }
+.empty-action-list .row-button { font-size: 13.5px; height: 37px }
+#status {
+  grid-area: 3 / 1 / 4 / 4; display: flex; align-items: center; min-width: 0;
+  height: 36px; border-top: 1px solid var(--line); font-size: 11.5px;
+  color: var(--muted); padding: 0 8px; background: var(--chrome);
+}
+#status button { padding: 0 8px; height: 24px; border-radius: 6px }
+.crumbs { min-width: 0; max-width: 190px }
+.crumbs .icon { margin-right: 6px }
+.crumbs .i-chevron-right { margin-left: 5px }
+.crumbs .truncate:first-of-type { flex-shrink: 1.6 }
+.crumbs .truncate:last-child { color: var(--soft) }
+.caret { min-width: 15ch; margin: 0 10px 0 5px; flex-shrink: 0; white-space: nowrap; font-variant-numeric: tabular-nums }
+.view-mode,.save-indicator { flex-shrink: 0 }
+.file-mode { display: inline-flex; align-items: center; white-space: nowrap; color: var(--soft); margin: 0 8px }
+.file-mode .icon { margin-right: 5px }
+.under-475 #word-count,.under-385 .file-mode .icon { display: none }
+.under-475 .file-mode { max-width: 36%; overflow: hidden }
+.view-mode { color: var(--soft); font-weight: 480; background: var(--surface) }
+.view-mode .icon, .save-indicator .icon { margin-right: 5px }
+.save-indicator { min-width: 78px; justify-content: flex-start }
+.save-dot { width: 4px; height: 4px; margin-right: 5px; border-radius: 50%; background: var(--green) }
+.save-dot.pending { background: var(--danger) }
+@media (prefers-reduced-motion: no-preference) {
+  .save-dot.pending { animation: save-blink .8s ease-in-out infinite }
+}
+@keyframes save-blink { 50% { opacity: .2 } }
+.save-indicator.problem { color: var(--danger); background: var(--danger-bg) }
+
+/* Note inspector */
+/* The divider beside the note panel runs from the tab row down; no rule under the tabs. */
+#inspector-tabs { padding: var(--tab-space); background: var(--chrome); border-bottom: 0; border-left: 1px solid var(--line) }
+.overlay-right #inspector-tabs { border-left: 0 }
+.panel-tabs {
+  --tab-height: calc(var(--top) - 2 * var(--tab-space));
+  display: flex; flex: 1; align-items: center; gap: var(--tab-space);
+  min-width: 0; margin-right: auto;
+}
+.panel-group { display: flex; align-items: center; gap: var(--tab-space); min-width: 0 }
+.inspector-tab[data-panel=outline] { --tab-ink: var(--blue); --tab-bg: var(--blue-tab) }
+.inspector-tab[data-panel=tags] { --tab-ink: var(--violet); --tab-bg: var(--violet-tab) }
+.inspector-tab[data-panel=backlinks] { --tab-ink: var(--green); --tab-bg: var(--green-tab) }
+.inspector-tab {
+  min-width: 0; height: var(--tab-height); padding: 0 10px; font-size: 12px; border-radius: 6px; font-weight: 480;
+  --tab-focus: inset 0 0 0 2px var(--accent);
+}
+.inspector-tab[aria-pressed=false] { width: var(--tab-height); padding: 0 }
+.inspector-tab[aria-pressed=false] span { display: none }
+.inspector-tab[aria-pressed=true] { font-weight: 560 }
+.inspector-tab[aria-pressed=true] .icon { margin-right: 6px }
+.panel-group .inspector-tab, .panel-group .inspector-tab:hover:not(:disabled) {
+  background: var(--tab-bg); color: var(--tab-ink);
+}
+.panel-group .inspector-tab:hover { box-shadow: inset 0 0 0 1px var(--line) }
+/* In the collapsed rail there is no label to indicate selection. */
+.right-rail .inspector-tab[aria-pressed=true] { box-shadow: inset 0 0 0 1px currentColor }
+.inspector-tab[aria-pressed=true]:focus-visible { outline: none; box-shadow: var(--tab-focus) }
+body.keyboard .inspector-tab[aria-pressed=true]:focus { outline: none; box-shadow: var(--tab-focus) }
+.narrow .inspector-tab[aria-pressed=true] { padding: 0 9px }
+.compact-tabs .inspector-tab[aria-pressed=true] { padding: 0 6px; font-size: 11.5px }
+/* Keep the 10px gap outside the pair and the divider between its halves. */
+.settings-tab { --half-size: calc(var(--tab-height) - 4px); height: var(--tab-height) }
+.settings-tab .inspector-tab, .settings-tab .icon-button {
+  height: var(--half-size); border-radius: 5px; color: var(--accent-ink);
+}
+.settings-tab .icon-button, .settings-tab .inspector-tab[aria-pressed=false] { width: var(--half-size) }
+.settings-tab .icon-button { position: relative }
+.settings-tab button:hover:not(:disabled) { background: var(--accent-faint); color: var(--accent-ink) }
+
+.right-rail #inspector-body,.right-rail #resize-right,.right-rail .inspector-tab span { display: none }
+.right-rail #inspector-tabs {
+  height: 100%; padding: var(--tab-space); border: 0; flex-direction: column; overflow-y: auto;
+}
+.right-rail .panel-tabs {
+  --tab-height: calc(var(--right-size) - 2 * var(--tab-space));
+  flex: none; flex-direction: column; margin: 0; justify-content: flex-start;
+}
+.right-rail .panel-group, .right-rail .settings-tab { flex-direction: column }
+.right-rail .settings-tab { height: auto }
+.right-rail .settings-tab .icon-button::before {
+  left: calc(50% - 8px); top: 0; width: 16px; height: 1px;
+}
+.right-rail #inspector .inspector-tab { width: var(--half-size,var(--tab-height)); padding: 0; border-radius: 6px }
+.right-rail #inspector .inspector-tab .icon { display: block; margin: 0; width: 18px; height: 18px }
+@media(max-width:520px) {
+  #workspace-actions .mode-tool,#workspace-actions .find-tool,#workspace-actions .color-mode-tool { display: none }
+}
+@media(max-width:440px) {
+  #workspace-actions .page-tool,#workspace-actions .export-tool,#workspace-actions .top-star { display: none }
+  .tab-open .icon { display: none }
+  .tab-close { margin-left: 2px }
+  .tab { padding: 0 4px 0 7px }
+  #workspace.stacked #navigation-actions .history { display: none }
+}
+#inspector-body {
+  display: flex; flex-direction: column; min-height: 0; flex: 1;
+  overflow: auto; padding: 0 21px; border-left: 1px solid var(--line);
+}
+.inspector-section { border-top: 1px solid var(--line); padding: 24px 0; flex-shrink: 0 }
+.inspector-section:first-child { border-top: 0; padding-top: 30px }
+.section-title { margin-bottom: 13px; font-size: 12px; font-weight: 510 }
+.small-empty { line-height: 1.65; font-size: 12.5px; color: var(--muted) }
+.outline-rows { display: flex; flex-direction: column; margin: 0 -6px }
+.outline-entry {
+  position: relative; display: flex; justify-content: flex-start; color: var(--soft);
+  min-width: 0; height: 34px; font-weight: 450; text-align: left; padding: 0 10px 0 calc(20px + var(--depth));
+  font-size: 12.7px; border-radius: 7px;
+}
+.outline-entry.active { color: var(--accent-ink); background: var(--accent-faint) }
+.outline-entry.active::before { position: absolute; left: 9px; width: 5px; height: 5px; background: var(--accent); content:''; border-radius: 50% }
+.chip-list { display: flex; flex-wrap: wrap; align-items: center; margin: -3px }
+.tag-chip, .add-tag { font-size: 12px; min-width: 0; height: 28px; margin: 4px; border-radius: 14px; font-weight: 450 }
+[data-tint=lilac] { --tag-tint: var(--lilac-bg) }
+[data-tint=sky] { --tag-tint: var(--sky-bg) }
+[data-tint=butter] { --tag-tint: var(--butter-bg) }
+[data-tint=peach] { --tag-tint: var(--peach-bg) }
+[data-tint=mint] { --tag-tint: var(--mint-bg) }
+[data-tint=periwinkle] { --tag-tint: var(--periwinkle-bg) }
+.tag-chip {
+  color: var(--ink); background: var(--tag-tint,var(--accent-soft));
+  font-size: calc(var(--note-size) - 1px); height: auto; min-height: 32px;
+  border-radius: 999px; padding: 2px 14px 2px 11px;
+}
+.tag-chip:hover { filter: brightness(.95) }
+:root[data-theme=dark] .tag-chip:hover { filter: brightness(1.18) }
+.tag-chip .icon { margin-right: 4px }
+.add-tag { width: 28px; border: 1px dashed var(--stroke); color: var(--muted) }
+.details { margin-top: auto; padding: 21px 0 20px }
+.detail { display: flex; align-items: baseline; justify-content: space-between; font-size: 12px; color: var(--muted) }
+.detail + .detail { margin-top: 10px }
+.detail-value { color: var(--soft); font-variant-numeric: tabular-nums; font-weight: 480 }
+.tag-entry { padding: 0 6px; height: 37px }
+.tag-entry .icon {
+  width: 23px; height: 23px; padding: 5px; border-radius: 6px;
+  background: var(--tag-tint,var(--accent-soft)); color: var(--ink);
+}
+.tag-count { margin-left: 10px; font-size: 11px; color: var(--muted) }
+
+.under-830 #toolbar .insert .i-chevron-down,.under-715 .insert-label { display: none }
+.under-715 #toolbar[data-side=top] .insert { padding: 0 }
+.under-830 #toolbar[data-side=top] .block-type { width: 84px; padding: 0 5px }
+#toolbar[data-side=top] .tool { margin: 0 1px }
+.under-900 #toolbar[data-side=top] .tool { margin: 0 }
+.under-805 #toolbar[data-side=top] .divider-tool,
+.under-770 #toolbar[data-side=top] .callout-tool,
+.under-770 #toolbar[data-side=top] .highlight-tool { display: none }
+.under-900 #toolbar[data-side=top] { padding-right: 10px }
+.under-900 .separator { margin: 0 5px }
+.under-770 .tab { max-width: min(170px,100%) }
+.under-770.split .tab:not(.selected) { max-width: min(135px,100%) }
+.under-680 #toolbar[data-side=top] .image-tool, .under-680 #toolbar[data-side=top] .quote-tool,
+.under-680 .caret { display: none }
+.under-590 .history, .under-590 #toolbar[data-side=top] .number-tool, .under-590 #toolbar[data-side=top] .strike-tool,
+.under-590 #toolbar[data-side=top] .table-tool, .under-475 .crumbs { display: none }
+.under-680 #toolbar[data-side=top] [data-action=cleanup] { display: none }
+.under-590 #toolbar[data-side=top] .separator { margin: 0 3px }
+.under-475 #workspace-actions .icon-button { width: 26px }
+.under-475 #toolbar[data-side=top] .tool { min-width: 25px; margin: 0 }
+.under-475 #toolbar[data-side=top] [data-action=bullet], .under-475 #toolbar[data-side=top] [data-action=task],
+.under-475 #toolbar[data-side=top] .undo-group,
+.under-385 #toolbar[data-side=top] .separator { display: none }
+.under-385 #toolbar[data-side=top] { padding-right: 5px }
+.under-385 #toolbar[data-side=top] .tool.icon-button { width: 26px }
+.under-385 #toolbar[data-side=top] .block-type { width: 30px; justify-content: center }
+.under-385 #toolbar[data-side=top] .block-type .i-pilcrow { display: block }
+.under-385 #toolbar[data-side=top] .block-type .type-name,
+.under-385 #toolbar[data-side=top] .block-type .i-chevron-down { display: none }
+.under-385 #status { padding: 0 3px }
+.under-385 #status button { padding: 0 5px }
+@media(max-width: 960px), (max-height: 710px) {
+  :root { --frame: 7px; --top: 47px }
+  #sheet { border-radius: 9px }
+  #topbar { border-radius: 10px }
+  #status { height: 33px }
+}
+/* On narrow windows the order of the tab groups follows the stacked panes. */
+.stacked #right-toggle { align-self: flex-start; margin-top: var(--tab-space) }
+.stacked #sheet { --stack-height: calc(var(--bar) + 30px + var(--tab-space)) }
+.stacked.overlay-right #inspector { top: calc(var(--stack-height) + var(--frame)) }
+.stacked #topbar {
+  display: grid; grid-template-columns: minmax(0,1fr) auto; grid-template-rows: 30px 30px;
+  row-gap: var(--tab-space); height: var(--stack-height);
+}
+.stacked #navigation-actions:not(:empty) { grid-area: 1 / 2; justify-content: flex-end; margin-right: 0 }
+.stacked #navigation-actions .history { display: inline-flex }
+.stacked #workspace-actions { grid-area: 2 / 2; justify-content: flex-end }
+.stacked #tab-groups {
+  display: grid; grid-template-columns: minmax(0,1fr); grid-template-rows: 1fr 1fr;
+  grid-area: 1 / 1 / 3 / 2; row-gap: var(--tab-space);
+}
+.stacked .tab-group + .tab-group {
+  padding-left: 0; border-left: 0;
+}
+.stacked .tab { padding: 0 4px 0 8px }
+.stacked .tab-close { margin-left: 3px }
+.stacked #panes { flex-direction: column }
+.stacked .pane:first-child {
+  width: 100%; height: var(--split); border-right: 0; border-bottom: 1px solid var(--line);
+}
+.stacked .pane:last-child { min-height: 0; border-left: 0 }
+.stacked .split-rail {
+  left: 0; top: calc(var(--split) - 5px); bottom: auto; width: 100%; height: 9px;
+  cursor: row-resize;
+}
+.stacked .split-rail::after {
+  top: 3px; left: calc(50% - 17px); width: 34px; height: 3px; border-radius: 2px;
+  background: var(--accent-line);
+}
+.stacked .split-rail:hover::after { background: var(--accent) }
+@media(max-height: 820px) {
+  #utilities { padding-top: 4px }
+  #profile { padding-top: 7px; padding-bottom: 9px }
+}
+@media(max-height: 460px) {
+  #sidebar { overflow-y: auto }
+  #navigation { min-height: 120px }
+}
+@media(max-height: 630px) {
+  #primary { padding-top: 2px }
+  #navigation { padding-top: 8px }
+  #utilities { padding-top: 6px }
+  #profile { padding: 4px 10px }
+  .inspector-section { padding: 14px 0 }
+}
+
+
+/* Vault note drag targets */
+body.moving-note #workspace { pointer-events: none }
+#navigation .drag-source { opacity: .52 }
+#navigation .note-target, .tab-group.note-target {
+  background: var(--accent-soft); color: var(--accent-ink); border-radius: 7px;
+  box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+#navigation .note-target .icon, #navigation .note-target .tree-item, #navigation .note-target .tree-section-title { color: var(--accent-ink) }
+.dragging-note .tree-options { display: none }
+.dragging-note .vault-choice { outline: 1px dashed var(--accent-line) }
+.pane.note-target::before, .pane.note-target::after {
+  content: ''; position: absolute; pointer-events: none; z-index: 12;
+}
+.pane.note-target::before {
+  top: 7px; bottom: 7px; left: 7px; right: 7px; border: 2px dashed var(--accent);
+  border-radius: 10px; background: var(--accent-faint); opacity: .7;
+}
+.pane.note-target::after {
+  content: attr(data-drop-hint); top: 50%; left: 50%; transform: translate(-50%,-50%);
+  background: var(--accent); color: var(--on-accent,white); font: 550 13px var(--ui);
+  padding: 11px 18px; border-radius: 9px; box-shadow: var(--shadow);
+  white-space: nowrap; max-width: 82%; text-overflow: ellipsis; overflow: hidden;
+}
+
+.backlinks .small-empty { overflow-wrap: anywhere }
+.backlink {
+  display: block; width: calc(100% + 16px); padding: 10px 8px; margin: 0 -8px; text-align: left;
+  color: var(--body); font-size: 12.5px; white-space: normal; font-weight: 560;
+}
+.backlink .icon { color: var(--icon); margin-right: 7px }
+.backlink-line { color: var(--muted); margin-left: auto; padding-left: 5px; font-size: 11px }
+.backlink-snippet {
+  color: var(--soft); font-size: 12px; line-height: 1.5; margin-top: 5px; font-weight: 420; overflow-wrap: anywhere;
+  display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
+}
+.backlink-match { color: var(--accent-ink); background: var(--accent-soft); border-radius: 4px; font-weight: 540 }

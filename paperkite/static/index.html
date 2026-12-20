@@ -1,0 +1,55 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; style-src 'self' 'unsafe-inline'; img-src 'self' data:; font-src 'self' data:; script-src 'self' qrc:; object-src 'none'; base-uri 'none'; form-action 'none';">
+<title>Paper Kite</title>
+<link rel="preload" href="fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="icon" href="kite.svg">
+<link rel="stylesheet" href="katex.css">
+<link rel="stylesheet" href="shell.css">
+<link rel="stylesheet" href="editor.css">
+<link rel="stylesheet" href="controls.css">
+<link rel="stylesheet" href="settings.css">
+<link rel="stylesheet" href="paper.css">
+<script src="qrc:///qtwebchannel/qwebchannel.js" defer></script>
+<script src="editor.js" defer></script>
+</head>
+<body>
+<div id="workspace" hidden>
+  <aside id="sidebar" aria-label="Vault">
+    <div id="brand" class="top-line"></div>
+    <div id="primary"></div>
+    <nav id="navigation" aria-label="Notes"></nav>
+    <div id="utilities"></div>
+    <div id="profile"></div>
+    <div id="resize-left" class="resize-rail"></div>
+  </aside>
+  <div id="sheet">
+    <header id="header-row">
+      <div id="topbar" class="top-line">
+        <div id="navigation-actions" class="row"></div>
+        <div id="tab-groups"></div>
+        <div id="workspace-actions" class="row"></div>
+      </div>
+      <div id="right-toggle"></div>
+    </header>
+    <main id="main">
+      <div id="toolbar" role="toolbar" aria-label="Format note"></div>
+      <div id="panes" class="note-surface"></div>
+      <div id="status"></div>
+    </main>
+    <aside id="inspector" aria-label="Note information">
+      <div id="inspector-tabs" class="top-line"></div>
+      <div id="inspector-body"></div>
+      <div id="resize-right" class="resize-rail"></div>
+    </aside>
+  </div>
+</div>
+<div id="starting"><img src="kite.svg" width="48" height="48" alt=""><span>Opening vault…</span></div>
+<div id="layers"></div>
+<div id="announcer" role="status" aria-live="polite"></div>
+<div id="tooltip" role="tooltip" hidden></div>
+</body>
+</html>

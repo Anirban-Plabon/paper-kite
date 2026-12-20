@@ -1,0 +1,15 @@
+[
+  {"id":"markdown","name":"Markdown","extensions":[".md",".markdown",".mdown"]},
+  {"id":"python","name":"Python","extensions":[".py",".pyw",".pyi"]},
+  {"id":"tcl","name":"Tcl","extensions":[".tcl",".tck",".tk",".sdc"]},
+  {"id":"skill","name":"SKILL & OCEAN","extensions":[".il",".ils",".skill",".ocn",".ocean"]},
+  {"id":"spice","name":"SPICE & CDL","extensions":[".sp",".spi",".spice",".tran",".tb",".cdl",".cir",".ckt",".hsp",".hspice",".inc",".lib",".mod",".net",".netlist",".pex",".dspf",".spef"]},
+  {"id":"spectre","name":"Spectre","extensions":[".scs",".spectre",".mdl"]},
+  {"id":"verilog","name":"Verilog & SystemVerilog","extensions":[".v",".vh",".sv",".svh"]},
+  {"id":"veriloga","name":"Verilog-A & AMS","extensions":[".va",".vams",".veriloga"]},
+  {"id":"vhdl","name":"VHDL","extensions":[".vhd",".vhdl"]},
+  {"id":"rules","name":"DRC, LVS & extraction","extensions":[".drc",".lvs",".erc",".svrf",".rule",".rules",".rul",".rsf",".xrc"]},
+  {"id":"layout","name":"LEF, DEF & layer maps","extensions":[".lef",".def",".map",".layermap",".lmap"]},
+  {"id":"tech","name":"Virtuoso technology & display","extensions":[".tf",".drf",".tech"]},
+  {"id":"gds","name":"GDSII","extensions":[".gds",".gdsii",".gds2",".strm"]}
+]

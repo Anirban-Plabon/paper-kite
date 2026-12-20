@@ -1,0 +1,35 @@
+# Blocks
+
+Return to [Start here](../Start%20here.md) or edit the examples below.
+
+## Diagram
+
+Click the diagram to edit a label and watch the preview update. Use **Copy source** to copy the diagram code.
+
+```mermaid
+flowchart LR
+    Observe --> Record --> Review
+```
+
+## Equation
+
+Use the pencil to edit the equation. Press **Ctrl+Enter** or choose **Done** to return to the note.
+
+$$
+\bar{x} = \frac{1}{n}\sum_{i=1}^{n} x_i
+$$
+
+## Python
+
+```python
+samples = [18, 21, 24]
+print(sum(samples) / len(samples))
+```
+
+## Image
+
+Drag the bottom-right corner to resize the picture.
+
+![Paper Kite workspace|420](../assets/workspace.png)
+
+#test #examples

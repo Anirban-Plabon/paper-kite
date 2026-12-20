@@ -1,0 +1,114 @@
+/* A page has a fixed writing width. Only its on-screen scale changes when
+   the user resizes a pane. The document model and PDF stay at 96 CSS px/in. */
+.page-tool[aria-pressed=true] { background: var(--accent-soft); color: var(--accent-ink) }
+.note-surface .cm-editor.page-mode {
+  transform: scale(var(--page-scale,1)); transform-origin: top left;
+  width: calc(100% / var(--page-scale,1)); height: calc(100% / var(--page-scale,1));
+  background: var(--surface); font-feature-settings: normal;
+}
+.page-mode .cm-scroller { position: relative; scroll-padding-bottom: 70px }
+.paper-stack {
+  position: absolute; top: 0; left: max(50%,calc(var(--paper-width)/2 + var(--paper-gap)));
+  width: var(--paper-width); pointer-events: none;
+  transform: translateX(-50%); padding-top: var(--paper-gap);
+}
+.paper-sheet {
+  position: relative; width: 100%; height: var(--paper-height); margin-bottom: var(--paper-gap);
+  background: var(--base); box-shadow: 0 2px 9px #10142410,0 0 0 1px var(--line);
+}
+.sheet-number {
+  position: absolute; bottom: 12px; left: 50%; font: 11px var(--ui);
+  transform: translateX(-50%); color: var(--faint);
+}
+#workspace .page-mode .cm-content {
+  box-sizing: border-box; width: calc(var(--paper-width) + 2 * var(--paper-gap)); min-width: 0; max-width: none;
+  padding: calc(var(--paper-gap) + var(--paper-margin)) calc(var(--paper-gap) + var(--paper-margin)) calc(var(--paper-margin) + 72px);
+  position: relative; min-height: calc(var(--paper-total,0px) + 50px);
+}
+.note-surface .page-mode .cm-line.md-page-break,.note-surface.paper-document .cm-line.md-page-break {
+  height: 0; min-height: 0; line-height: 0; padding: 0; overflow: hidden;
+}
+.note-surface .cm-editor:not(.page-mode) .md-page-break::before {
+  content: 'Page break'; color: var(--faint); font-size: .85em;
+}
+.page-gap { display: block; width: 100%; user-select: none; pointer-events: none; line-height: 0 }
+/* The closing fence is hidden. Its 1em cursor buffers would make the line
+   taller than on paper, where an empty line holds one line box. */
+.page-mode .md-code-bottom .cm-widgetBuffer { display: none }
+.page-mode .md-code-bottom > [contenteditable=false]:only-of-type::before { content: '\200b' }
+.page-mode .md-empty-prompt::before { display: none }
+.note-surface .page-mode .cm-line.md-blank,.note-surface.paper-document .cm-line.md-blank,
+.note-surface .page-mode .cm-line.md-blank.md-empty-prompt {
+  min-height: 1.1em; line-height: 1.1; height: auto;
+}
+.note-surface .page-mode .md-table,.note-surface.paper-document .md-table {
+  margin-top: 0; padding-bottom: 14px;
+}
+/* Tables fill the page width, so their placement has no effect there. */
+.page-mode .md-table,.paper-document .md-table { --place-shift: 0 !important }
+.page-mode .grid-surface,.paper-document .grid-surface {
+  width: calc(100% - 40px) !important; min-width: 0 !important; padding: 16px 0 0;
+}
+.page-mode .grid col { width: var(--paper-column) !important }
+.page-mode .grid .row-page-break > td,.page-mode .grid .row-page-break > th {
+  border-top: var(--row-gap) solid transparent; background-clip: padding-box;
+  clip-path: inset(var(--row-gap) -20px -1px);
+}
+.page-mode .grid td,.page-mode .grid th,.paper-document .grid td,.paper-document .grid th { padding: 6px }
+.page-mode .grid tr.page-continuation > * {
+  padding: 0; border: none; vertical-align: top; background: none; box-shadow: none;
+}
+.page-continuation .cell-parts { display: flex; flex-direction: column }
+.page-continuation .cell-part {
+  display: flex; flex-direction: column; justify-content: center; padding: 6px;
+  background: var(--base); border-style: solid; border-color: var(--stroke); border-width: 1px 1px 1px 0;
+}
+.page-continuation th .cell-part { background: var(--surface) }
+.page-continuation :first-child > .cell-parts .cell-part { border-left-width: 1px }
+.page-continuation .document-cell .cell-part,.md-table.multi .page-continuation .selected .cell-part {
+  background: var(--selection);
+}
+.page-continuation .grid-input:not(:focus),.page-continuation .grid-input + .cell-preview {
+  position: absolute; opacity: 0; pointer-events: none; height: 1px !important;
+}
+.page-continuation .grid-input:focus {
+  position: absolute; top: var(--part-top,0); left: 0; z-index: 1;
+  padding: 6px; height: var(--part-height,100px) !important; overflow: auto;
+  background: var(--base); box-shadow: inset 0 0 0 1.5px var(--accent);
+}
+.page-mode .picture img,.paper-document .picture img { max-height: var(--paper-bodyHeight); object-fit: contain }
+.page-mode .preview-content svg,.paper-document .preview-content svg { max-height: calc(var(--paper-bodyHeight) - 40px) }
+.page-mode .preview-content,.paper-document .preview-content { overflow: hidden }
+/* KaTeX groups terms into non-breaking spans. Break between these spans
+   instead of clipping the right side of a long display equation. */
+.page-mode .katex-display > .katex,.paper-document .katex-display > .katex { white-space: normal }
+
+/* Shared measurements for the complete document, standalone HTML and print. */
+.paper-document {
+  font: var(--note-size)/var(--leading) var(--note-font); color: var(--body); letter-spacing: -.012em;
+  font-feature-settings: normal;
+}
+.paper-measure { position: fixed; visibility: hidden; pointer-events: none; left: 0; top: 0; z-index: -2 }
+.paper-document .paper-text {
+  width: var(--paper-bodyWidth); padding: 0; margin: 0; max-width: none; min-height: 0;
+  white-space: pre-wrap; white-space: break-spaces; overflow-wrap: anywhere; tab-size: 4;
+}
+.paper-document .cm-line { display: block; margin: 0 }
+.paper-document .callout-icon { display: inline-flex; align-items: center; justify-content: center }
+.paper-document .grid-scroll { overflow: visible }
+.paper-document .cell-preview { min-height: 22px }
+.paper-document .code-lang { display: inline-flex; align-items: center; line-height: 16px }
+.print-sheets { display: none }
+.print-sheet {
+  position: relative; width: var(--paper-width); height: var(--paper-height); overflow: hidden;
+  break-after: page; page-break-after: always; background: var(--base);
+}
+.print-sheet:last-child { break-after: auto; page-break-after: auto }
+.print-body { position: absolute; left: var(--paper-margin); top: var(--paper-margin); height: var(--paper-bodyHeight) }
+.print-fragment { position: absolute; left: 0; width: 100% }
+.print-body .print-wrapped,.cell-part .print-wrapped { white-space: pre; word-break: normal; overflow-wrap: normal }
+@media print {
+  body.exporting,html.exporting { width: auto; height: auto; overflow: visible; background: transparent }
+  body.exporting > :not(.print-sheets) { display: none !important }
+  body.exporting .print-sheets { display: block; -webkit-print-color-adjust: exact; print-color-adjust: exact }
+}

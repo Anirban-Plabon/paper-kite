@@ -1,0 +1,615 @@
+"""File operations for a single vault. No GUI or working-directory dependencies."""
+
+from __future__ import annotations
+
+import base64
+import hashlib
+import json
+import os
+import re
+import stat
+import tempfile
+import unicodedata
+import uuid
+from collections import Counter
+from datetime import datetime
+from pathlib import Path, PurePosixPath
+from typing import NamedTuple
+from urllib.parse import quote, unquote
+
+FILE_TYPES = {
+    extension: row["id"]
+    for row in json.loads((Path(__file__).parent / "static/file-types.json").read_text("utf-8"))
+    for extension in row["extensions"]
+}
+NOTE_TYPES = {ext for ext, kind in FILE_TYPES.items() if kind == "markdown"}
+LAYOUT_TYPES = {ext for ext, kind in FILE_TYPES.items() if kind == "gds"}
+IMAGE_TYPES = {
+    ".jpeg": "image/jpeg",
+    ".jpg": "image/jpeg",
+    ".png": "image/png",
+    ".gif": "image/gif",
+    ".webp": "image/webp",
+    ".bmp": "image/bmp",
+}
+SKIP_DIRECTORIES = {"node_modules", "__pycache__", "venv", "$RECYCLE.BIN"}
+MAX_NOTE = 16 * 1024 * 1024
+MAX_IMAGE = 24 * 1024 * 1024
+INVALID_NAME = re.compile(r'[\x00-\x1f<>:"/\\|?*]')
+
+
+# Both front ends are restricted to this set of vault operations.
+VAULT_METHODS = {
+    "tree",
+    "read",
+    "check",
+    "save",
+    "create",
+    "rename",
+    "move",
+    "trash",
+    "restore",
+    "tags",
+    "link_lines",
+    "search",
+    "image",
+    "paste_image",
+}
+
+
+class VaultError(Exception):
+    """An expected error suitable for display in the editor."""
+
+    code = "vault"
+
+
+class Conflict(VaultError):
+    code = "conflict"
+
+
+class Missing(Conflict):
+    code = "missing"
+
+
+def _digest(raw: bytes) -> str:
+    return hashlib.sha256(raw).hexdigest()
+
+
+def _read(path: Path, limit: int) -> bytes:
+    if not path.is_file():
+        raise Missing(f"Could not find “{path.name}” in this vault.")
+    with path.open("rb") as stream:
+        raw = stream.read(limit + 1)
+    if len(raw) > limit:
+        raise VaultError(f"“{path.name}” exceeds the {limit // (1024 * 1024)} MB size limit.")
+    return raw
+
+
+def _decode(raw: bytes) -> str:
+    if b"\0" in raw:
+        raise VaultError("This file appears to be binary.")
+    try:
+        return raw.decode("utf-8-sig").replace("\r\n", "\n").replace("\r", "\n")
+    except UnicodeDecodeError as error:
+        raise VaultError("This file must be saved as UTF-8 before it can be edited.") from error
+
+
+def _encode(text: str, original: bytes = b"") -> bytes:
+    newline = b"\n"
+    first = re.search(rb"\r\n|\n|\r", original)
+    if first:
+        newline = first[0]
+    raw = text.replace("\r\n", "\n").replace("\r", "\n").encode("utf-8").replace(b"\n", newline)
+    if original.startswith(b"\xef\xbb\xbf"):
+        raw = b"\xef\xbb\xbf" + raw
+    if len(raw) > MAX_NOTE or b"\0" in raw:
+        raise VaultError("Files must be UTF-8 text up to 16 MB.")
+    return raw
+
+
+def _create_file(path: Path, raw: bytes) -> None:
+    try:
+        stream = path.open("xb")
+    except FileExistsError as error:
+        raise VaultError(f"“{path.name}” already exists. Choose another name.") from error
+    try:
+        with stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+    except OSError:
+        path.unlink(missing_ok=True)
+        raise
+
+
+def atomic_write(path: Path, raw: bytes, *, expected: str | None = None) -> None:
+    """Replace only after a complete write and (for a note) a final revision check."""
+    handle, temp = tempfile.mkstemp(dir=path.parent, prefix=".paperkite-", suffix=".tmp")
+    try:
+        with os.fdopen(handle, "wb") as stream:
+            stream.write(raw)
+            stream.flush()
+            os.fsync(stream.fileno())
+        if path.exists():
+            os.chmod(temp, stat.S_IMODE(path.stat().st_mode))
+        if expected is not None:
+            if not path.is_file():
+                raise Missing("The original file was moved or deleted.")
+            if path.is_symlink() or _digest(_read(path, MAX_NOTE)) != expected:
+                raise Conflict("The original note changed while saving.")
+        os.replace(temp, path)
+    finally:
+        Path(temp).unlink(missing_ok=True)
+
+
+def _inline_tags(line: str):
+    # Combining marks belong to a word in many scripts. Python's regex \w
+    # omits those marks, so match the editor's Unicode categories explicitly.
+    def word(c: str):
+        return c in "_-" or unicodedata.category(c)[0] in "LMN"
+
+    for match in re.finditer(r"(?<![\w/\\])#", line):
+        start = end = match.end()
+        if start > 1 and unicodedata.category(line[start - 2])[0] == "M":
+            continue
+        while end < len(line):
+            if (
+                word(line[end])
+                or end > start
+                and line[end] == "/"
+                and end + 1 < len(line)
+                and word(line[end + 1])
+            ):
+                end += 1
+            else:
+                break
+        if end > start and not line[start:end].isdecimal():
+            yield line[start:end].lower()
+
+
+class NoteIndex(NamedTuple):
+    tags: set[str]
+    links: list[tuple[int, str]]
+
+
+def _index_note(text: str) -> NoteIndex:
+    """Scan the non-code lines once. The editor resolves actual link destinations."""
+    tags = set()
+    links = []
+    lines = text.split("\n")
+    start = 0
+    if lines and lines[0].strip() == "---":
+        for index in range(1, min(len(lines), 512)):
+            if lines[index].strip() in {"---", "..."}:
+                start = index + 1
+                break
+        in_tags = False
+        for line in lines[1 : start - 1] if start else []:
+            if re.match(r"^tags?\s*:", line, re.IGNORECASE):
+                in_tags = True
+                values = line.split(":", 1)[1].strip().strip("[]").split(",")
+            elif in_tags and line.lstrip().startswith("- "):
+                values = [line.lstrip()[2:]]
+            else:
+                in_tags = False
+                continue
+            for value in values:
+                value = value.strip(" \"'#")
+                if value:
+                    tags.add(value.lower())
+
+    fence = ""
+    for number, line in enumerate(lines[start:], start + 1):
+        match = re.match(r"^(?: {0,3}(?:`{3,}|~{3,})|\s*\$\$\s*$)", line)
+        if match:
+            mark = match[0].strip()
+            if not fence:
+                fence = mark
+            elif mark.startswith(fence) and not line[match.end() :].strip():
+                fence = ""
+            continue
+        if fence or re.match(r"^\s*\$\$.+\$\$\s*$", line):
+            continue
+        if "[[" in line or "](" in line:
+            links.append((number, line))
+        if "#" not in line:
+            continue
+        plain = re.sub(r"`[^`]*`|\]\([^)]*\)|<!--.*?-->", " ", line)
+        tags.update(_inline_tags(plain))
+    return NoteIndex(tags, links)
+
+
+def tags_in(text: str) -> set[str]:
+    return _index_note(text).tags
+
+
+def check_name(name: str) -> str:
+    name = name.strip()
+    if (
+        not name
+        or name.startswith(".")
+        or name.endswith(".")
+        or INVALID_NAME.search(name)
+        or len(name.encode()) > 240
+    ):
+        raise VaultError("Use a visible file name without slashes or special file characters.")
+    if re.match(r"^(?:con|prn|aux|nul|com\d|lpt\d)(?:\.|$)", name, re.IGNORECASE):
+        raise VaultError("That name is reserved. Choose a different one.")
+    return name
+
+
+def _natural(path: Path):
+    return [
+        int(piece) if piece.isdecimal() else piece
+        for piece in re.split(r"(\d+)", path.name.casefold())
+    ]
+
+
+class Vault:
+    """A vault exposes relative POSIX names to the web view, never raw filesystem access."""
+
+    def __init__(self, root: Path):
+        self.root = root.expanduser().resolve(strict=True)
+        if not self.root.is_dir():
+            raise VaultError("Select an existing directory.")
+        self._trash: dict[str, tuple[Path, Path]] = {}
+        self._index: dict[str, tuple[int, int, NoteIndex]] = {}
+
+    def _resolve(self, relative: str, *, supported=False, note=False, root_ok=False) -> Path:
+        if root_ok and relative == "":
+            return self.root
+        if not isinstance(relative, str) or "\\" in relative or "\0" in relative:
+            raise VaultError("Invalid vault path.")
+        current = self.root
+        for part in relative.split("/"):
+            if not part or part.startswith(".") or ":" in part:
+                raise VaultError("Choose a path inside this vault.")
+            current = current / part
+            if current.is_symlink() or current.is_junction():
+                raise VaultError("Links to other paths cannot be opened in this vault.")
+        if not current.resolve().is_relative_to(self.root):
+            raise VaultError("Choose a path inside this vault.")
+        if supported and current.suffix.lower() not in FILE_TYPES:
+            raise VaultError("Select a supported file.")
+        if note and current.suffix.lower() not in NOTE_TYPES:
+            raise VaultError("Select a Markdown file.")
+        return current
+
+    def _relative(self, path: Path) -> str:
+        return path.relative_to(self.root).as_posix()
+
+    def _folder(self, path: str) -> Path:
+        folder = self._resolve(path, root_ok=True)
+        if not folder.is_dir():
+            raise Missing("This folder no longer exists.")
+        return folder
+
+    def _walk(self):
+        pending = [self.root]
+        while pending:
+            folder = pending.pop()
+            try:
+                children = sorted(folder.iterdir(), key=_natural)
+            except OSError:
+                if folder == self.root:
+                    raise
+                continue
+            directories = []
+            files = []
+            for path in children:
+                if (
+                    path.name.startswith(".")
+                    or "\\" in path.name
+                    or ":" in path.name
+                    or any(0xD800 <= ord(c) <= 0xDFFF for c in path.name)
+                ):
+                    continue
+                try:
+                    if path.is_symlink() or path.is_junction():
+                        continue
+                    if path.is_dir() and path.name not in SKIP_DIRECTORIES:
+                        directories.append(path)
+                    elif path.suffix.lower() in FILE_TYPES and path.is_file():
+                        files.append(path)
+                except OSError:
+                    continue
+            for path in directories:
+                yield path, True
+            for path in files:
+                yield path, False
+            pending.extend(reversed(directories))
+
+    def tree(self) -> list[dict]:
+        entries = []
+        for path, folder in self._walk():
+            entry = {"path": self._relative(path), "folder": folder}
+            if not folder:
+                try:
+                    entry["modified"] = int(path.stat().st_mtime * 1000)
+                except OSError:
+                    continue
+            entries.append(entry)
+        return entries
+
+    def _info(self, file: Path, raw: bytes) -> dict:
+        return {
+            "path": self._relative(file),
+            "revision": _digest(raw),
+            "modified": int(file.stat().st_mtime * 1000),
+        }
+
+    def read(self, path: str) -> dict:
+        file = self._resolve(path, supported=True)
+        raw = _read(file, MAX_NOTE)
+        if file.suffix.lower() in LAYOUT_TYPES:
+            return {**self._info(file, raw), "gds": base64.b64encode(raw).decode("ascii")}
+        return {**self._info(file, raw), "text": _decode(raw)}
+
+    def check(self, paths: list[str]) -> dict:
+        result = {}
+        for path in paths:
+            try:
+                file = self._resolve(path, supported=True)
+                result[path] = _digest(_read(file, MAX_NOTE))
+            except (OSError, VaultError):
+                result[path] = None
+        return result
+
+    def save(self, path: str, text: str, revision: str) -> dict:
+        file = self._resolve(path, supported=True)
+        if file.suffix.lower() in LAYOUT_TYPES:
+            raise VaultError("GDSII layouts are read-only.")
+        try:
+            previous = _read(file, MAX_NOTE)
+        except Missing as error:
+            raise Missing("The original file was moved or deleted.") from error
+        if revision != _digest(previous):
+            raise Conflict("Another application changed this file.")
+        _decode(previous)  # Never overwrite binary files with a text extension.
+        raw = _encode(text, previous)
+        if raw != previous:
+            atomic_write(file, raw, expected=revision)
+            self._index.pop(path, None)
+        return self._info(file, raw)
+
+    def create(self, parent: str, name: str, folder: bool = False, text: str | None = None) -> dict:
+        directory = self._folder(parent)
+        name = check_name(name)
+        if folder:
+            if name in SKIP_DIRECTORIES:
+                raise VaultError("That folder name is excluded from the vault.")
+            target = directory / name
+            try:
+                target.mkdir()
+            except FileExistsError as error:
+                raise VaultError("A file or folder with this name already exists.") from error
+            return {"path": self._relative(target)}
+        if Path(name).suffix.lower() in LAYOUT_TYPES:
+            raise VaultError("Open an existing GDSII layout. Layouts are read-only.")
+        if Path(name).suffix.lower() not in FILE_TYPES:
+            name += ".md"
+        file = directory / name
+        if text is None:
+            text = f"# {file.stem}\n\n" if file.suffix.lower() in NOTE_TYPES else ""
+        raw = _encode(text)
+        _create_file(file, raw)
+        return {**self._info(file, raw), "text": _decode(raw)}
+
+    def _existing(self, path: str) -> Path:
+        item = self._resolve(path)
+        if not item.is_dir() and (not item.is_file() or item.suffix.lower() not in FILE_TYPES):
+            raise Missing("This file or folder is no longer available.")
+        return item
+
+    def rename(self, path: str, name: str) -> dict:
+        item = self._existing(path)
+        name = check_name(name)
+        if item.is_file():
+            extension = Path(name).suffix.lower()
+            if extension not in FILE_TYPES:
+                name += item.suffix
+            elif (extension in LAYOUT_TYPES) != (item.suffix.lower() in LAYOUT_TYPES):
+                raise VaultError("A GDSII layout cannot be renamed to or from a text format.")
+        if item.is_dir() and name in SKIP_DIRECTORIES:
+            raise VaultError("That folder name is excluded from the vault.")
+        target = item.with_name(name)
+        if name == item.name:
+            return {"path": path}
+        if target.is_symlink() or (
+            target.exists()
+            and not (
+                os.name == "nt"
+                and item.samefile(target)
+                and item.name.casefold() == name.casefold()
+            )
+        ):
+            raise VaultError(f"“{name}” already exists. Choose another name.")
+        item.rename(target)
+        self._index.clear()
+        return {"path": self._relative(target)}
+
+    def move(
+        self, path: str, parent: str, revision: str | None = None, text: str | None = None
+    ) -> dict:
+        """Move one note, optionally rebasing its relative links against a known revision."""
+        source = self._resolve(path, supported=True)
+        if text is not None and source.suffix.lower() not in NOTE_TYPES:
+            raise VaultError("Only Markdown files support link updates during a move.")
+        directory = self._folder(parent)
+        if any(part in SKIP_DIRECTORIES for part in directory.relative_to(self.root).parts):
+            raise VaultError("That folder is excluded from the vault.")
+        original = _read(source, MAX_NOTE)
+        if revision is not None and _digest(original) != revision:
+            raise Conflict("This file changed on disk. Refresh the vault before moving it.")
+        if source.parent == directory:
+            return self._info(source, original)
+        target = directory / source.name
+        if target.is_symlink() or target.is_junction() or target.exists():
+            raise VaultError(f"“{source.name}” already exists in this folder.")
+        if text is not None and revision is None:
+            raise VaultError("Reload the note before updating its links.")
+        raw = _encode(text, original) if text is not None else original
+        # Use exclusive creation even on systems where rename replaces an existing
+        # file. Keep the original until the new file has been written and synced.
+        stamp = source.stat()
+        _create_file(target, raw)
+        target_id = target.stat()
+        try:
+            os.chmod(target, stat.S_IMODE(stamp.st_mode))
+            if raw == original:
+                os.utime(target, ns=(stamp.st_atime_ns, stamp.st_mtime_ns))
+            result = self._info(target, raw)
+            if source.is_symlink() or _read(source, MAX_NOTE) != original:
+                raise Conflict("The original note changed while moving.")
+            if target.is_symlink() or _read(target, MAX_NOTE) != raw:
+                raise Conflict("The destination changed while moving. The original was kept.")
+            source.unlink()
+        except (OSError, VaultError):
+            if (
+                target.is_file()
+                and not target.is_symlink()
+                and os.path.samestat(target_id, target.stat())
+                and _read(target, MAX_NOTE) == raw
+            ):
+                target.unlink()
+            raise
+        self._index.pop(path, None)
+        self._index.pop(result["path"], None)
+        return result
+
+    def trash(self, path: str) -> dict:
+        item = self._existing(path)
+        directory = self.root / ".paperkite-trash"
+        if directory.is_symlink() or directory.is_junction():
+            raise VaultError("The trash folder cannot be a link.")
+        token = datetime.now().strftime("%Y%m%d-%H%M%S-") + uuid.uuid4().hex[:10]
+        destination = directory / token / path
+        destination.parent.mkdir(exist_ok=False, parents=True)
+        item.rename(destination)
+        self._trash[token] = (destination, item)
+        self._index.clear()
+        return {"token": token}
+
+    def restore(self, token: str) -> dict:
+        if token not in self._trash:
+            raise VaultError("This item can be restored manually from .paperkite-trash.")
+        source, target = self._trash[token]
+        self._resolve(self._relative(target))
+        if target.exists() or target.is_symlink():
+            raise VaultError("There is already a file or folder with this name.")
+        if source.is_symlink() or not source.resolve().is_relative_to(
+            self.root / ".paperkite-trash"
+        ):
+            raise VaultError("The item in the trash has moved.")
+        source.rename(target)
+        del self._trash[token]
+        return {"path": self._relative(target)}
+
+    def _indexed(self, file: Path) -> NoteIndex:
+        stamp = file.stat()
+        key = self._relative(file)
+        cached = self._index.get(key)
+        if cached and cached[:2] == (stamp.st_mtime_ns, stamp.st_size):
+            return cached[2]
+        index = _index_note(_decode(_read(file, MAX_NOTE)))
+        self._index[key] = (stamp.st_mtime_ns, stamp.st_size, index)
+        return index
+
+    def link_lines(self) -> dict[str, list[tuple[int, str]]]:
+        result = {}
+        for file, folder in self._walk():
+            if not folder and file.suffix.lower() in NOTE_TYPES:
+                try:
+                    if links := self._indexed(file).links:
+                        result[self._relative(file)] = links
+                except (VaultError, OSError):
+                    continue
+        return result
+
+    def tags(self) -> list[dict]:
+        counts = Counter()
+        for file, folder in self._walk():
+            if not folder and file.suffix.lower() in NOTE_TYPES:
+                try:
+                    counts.update(self._indexed(file).tags)
+                except (VaultError, OSError):
+                    continue
+        return [{"tag": tag, "count": counts[tag]} for tag in sorted(counts)]
+
+    def search(self, query: str = "", tag: str = "") -> list[dict]:
+        query = query.strip().casefold()
+        tag = tag.lower()
+        titles, matches = [], []
+        for file, folder in self._walk():
+            if folder or (tag and file.suffix.lower() not in NOTE_TYPES):
+                continue
+            path = self._relative(file)
+            try:
+                if tag and tag not in self._indexed(file).tags:
+                    continue
+                if query in path.casefold():
+                    titles.append({"path": path})
+                    if len(titles) >= 100:
+                        break
+                elif len(matches) < 100 and file.suffix.lower() not in LAYOUT_TYPES:
+                    text = _decode(_read(file, MAX_NOTE))
+                    for number, line in enumerate(text.splitlines(), 1):
+                        index = line.casefold().find(query)
+                        if index >= 0:
+                            start = max(0, index - 35)
+                            matches.append(
+                                {
+                                    "path": path,
+                                    "line": number,
+                                    "snippet": ("…" if start else "")
+                                    + line[start : start + 125].strip(),
+                                }
+                            )
+                            break
+            except (VaultError, OSError):
+                continue
+        return (titles + matches)[:100]
+
+    def import_image(self, note: str, name: str, data: bytes) -> dict:
+        file = self._resolve(note, note=True)
+        if not data or len(data) > MAX_IMAGE:
+            raise VaultError("Choose an image up to 24 MB.")
+        extension = Path(name).suffix.lower()
+        if extension not in IMAGE_TYPES:
+            raise VaultError("Use a PNG, JPEG, GIF, WebP or BMP image.")
+        directory = file.parent / "assets"
+        self._resolve(self._relative(directory))
+        directory.mkdir(exist_ok=True)
+        stem = re.sub(r"[^\w -]+", "-", Path(name).stem).strip(" -")[:48] or "Image"
+        target = directory / f"{stem}{extension}"
+        number = 2
+        while target.exists() or target.is_symlink():
+            target = directory / f"{stem} {number}{extension}"
+            number += 1
+        _create_file(target, data)
+        return {"url": quote(target.relative_to(file.parent).as_posix()), "alt": stem}
+
+    def paste_image(self, note: str, data: str, name: str) -> dict:
+        if len(data) > 4 * ((MAX_IMAGE + 2) // 3):
+            raise VaultError("Choose an image up to 24 MB.")
+        return self.import_image(note, name, base64.b64decode(data, validate=True))
+
+    def image(self, note: str, url: str) -> str:
+        source = unquote(url)
+        if source.startswith(("/", "\\")) or ":" in source or "\\" in source:
+            raise VaultError("Only local images inside the vault are displayed.")
+        self._resolve(note, note=True)
+        parts = list(PurePosixPath(note).parent.parts)
+        for part in PurePosixPath(source).parts:
+            if part == "..":
+                if not parts:
+                    raise VaultError("Image path leaves the vault.")
+                parts.pop()
+            else:
+                parts.append(part)
+        path = self._resolve("/".join(parts))
+        mime = IMAGE_TYPES.get(path.suffix.lower())
+        if not mime:
+            raise VaultError("Unsupported image format.")
+        raw = _read(path, MAX_IMAGE)
+        return f"data:{mime};base64," + base64.b64encode(raw).decode("ascii")

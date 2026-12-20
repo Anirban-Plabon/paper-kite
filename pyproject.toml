@@ -1,0 +1,28 @@
+[build-system]
+requires = ["setuptools>=68", "wheel"]
+build-backend = "setuptools.build_meta"
+
+[project]
+name = "paper-kite"
+version = "2.0.0"
+description = "A local Markdown notebook for the current directory"
+readme = "README.md"
+requires-python = ">=3.12"
+
+[project.optional-dependencies]
+desktop = [
+    "PyQt5>=5.15.10,<6",
+    "PyQtWebEngine>=5.15.6,<6",
+]
+
+[project.scripts]
+paperkite = "paperkite.__main__:main"
+
+[tool.setuptools]
+packages = ["paperkite"]
+
+[tool.setuptools.package-data]
+paperkite = ["static/*", "static/fonts/*"]
+
+[tool.ruff]
+line-length = 100

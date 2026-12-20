@@ -1,0 +1,504 @@
+/* Leave the full pane scrollable, while keeping the text column comfortable. */
+.note-surface .cm-editor {
+  height: 100%; outline: none; color: var(--body); font: var(--note-size)/var(--leading) var(--note-font);
+  letter-spacing: -.012em; --gutter: max(20px,7%);
+}
+.note-surface .cm-scroller {
+  font: inherit; line-height: inherit; letter-spacing: inherit; overflow: auto;
+  align-items: flex-start; scroll-padding: 26px 0 48px;
+}
+.note-surface .cm-content {
+  user-select: text; flex: none; width: calc(100% - var(--gutter) * 2); max-width: var(--measure);
+  margin: 0 auto; padding: 34px 0 38vh; min-height: 100%; caret-color: var(--accent);
+}
+.note-surface .cm-line { padding: 0; overflow-wrap: anywhere }
+.note-surface .cm-placeholder { color: var(--faint); font-style: normal }
+.note-surface .cm-dropCursor { border-color: var(--accent) }
+.note-surface .cm-line.md-setext { line-height: .25 }
+.note-surface .md-h1, .note-surface .md-h2, .note-surface .md-h3, .note-surface .md-h4, .note-surface .md-h5, .note-surface .md-h6 {
+  color: var(--ink); font-weight: 600; line-height: 1.32; padding-top: .44em;
+  letter-spacing: -.027em; padding-bottom: .1em;
+}
+.note-surface .cm-content .cm-line:first-child { padding-top: 0 }
+.note-surface .md-h1 { font-size: 2.12em; letter-spacing: -.036em; font-weight: 630; color: var(--ink) }
+.note-surface .md-h2 { font-size: 1.38em; font-weight: 620 }
+.note-surface .md-h3 { font-size: 1.22em }
+.note-surface .md-h4 { font-size: 1.09em }
+.note-surface .md-h5 { font-size: 1em }
+.note-surface .md-h6 { font-size: .95em; color: var(--soft) }
+.heading-number { color: var(--muted); font-variant-numeric: tabular-nums; user-select: none; pointer-events: none }
+.preview-block:not(.editing) .preview-content,.inline-math,.horizontal-rule { cursor: text }
+.md-strong { font-weight: 610; color: var(--ink) }
+.md-emphasis { font-style: italic }
+.md-strike, .md-completed { color: var(--checked); text-decoration: line-through; text-decoration-thickness: 1px }
+.md-completed .md-strong { color: inherit }
+.md-link { color: var(--accent-ink); text-decoration: underline; text-underline-offset: .17em; text-decoration-color: var(--accent-line); cursor: pointer }
+.md-link:hover { background: var(--accent-faint) }
+.md-syntax { color: var(--faint); font-weight: 430 }
+.md-highlight { background: var(--butter-bg); border-radius: 3px; padding: .03em .1em }
+.md-inline-code {
+  background: var(--hover); color: var(--pink); font-family: var(--code-font,var(--mono)); padding: .1em .35em;
+  font-size: .89em; border-radius: 4px; box-decoration-break: clone;
+}
+.md-tag {
+  background: var(--tag-tint,var(--accent-faint)); color: var(--ink);
+  padding: calc(.08em + 2px) calc(.48em + 2px);
+  font-size: calc(var(--note-size) - 1px); font-weight: inherit; border-radius: 999px; box-decoration-break: clone; cursor: pointer;
+}
+.md-tag:hover { filter: brightness(.95) }
+[data-theme=dark] .md-tag:hover { filter: brightness(1.18) }
+.note-surface .md-task, .note-surface .md-bullet, .note-surface .md-number {
+  padding-left: 1.75em; text-indent: -1.75em;
+}
+.task-box {
+  -webkit-appearance: none; appearance: none;
+  width: 1.04em; height: 1.04em; display: inline-flex; position: relative; align-items: center;
+  justify-content: center; border: 1.45px solid var(--faint); border-radius: 4px;
+  margin: 0 .65em 0 .06em; vertical-align: -.13em; background: var(--base);
+  cursor: pointer; text-indent: 0; user-select: none;
+}
+.task-box:checked { background: var(--green); border-color: var(--green) }
+.task-box:checked::after {
+  content: ''; transform: rotate(43deg); width: .24em; height: .51em;
+  border-style: solid; border-color: var(--on-green); border-width: 0 1.8px 1.8px 0; margin-top: -.12em;
+}
+.task-box:hover { border-color: var(--green); box-shadow: 0 0 0 3px var(--green-bg) }
+.list-dot, .list-number {
+  display: inline-block; width: 1.75em; text-indent: 0; text-align: left; color: var(--soft);
+  font-variant-numeric: tabular-nums; user-select: none;
+}
+.list-dot { padding-left: .36em; color: var(--soft) }
+.list-number { padding-left: .13em }
+.note-surface .md-quote { padding: 0 18px; border-left: 3px solid var(--stroke); color: var(--soft) }
+.md-tint-green { --tint: var(--green-bg) }
+.md-tint-purple { --tint: var(--violet-bg) }
+.md-tint-blue { --tint: var(--blue-bg) }
+.md-tint-gray { --tint: var(--surface) }
+.md-tint-red { --tint: var(--danger-bg) }
+.md-tint-amber { --tint: var(--amber-bg) }
+.note-surface .md-callout {
+  position: relative; background: var(--tint); padding: 0 19px 0 46px; font-size: .95em;
+  line-height: calc(var(--note-size) * var(--leading)); color: var(--body); --key: var(--ink);
+}
+/* Each callout type speaks in its own hue: tip green, note blue, important violet, warning amber, caution red. */
+.note-surface .md-callout.md-tint-green { --key: var(--green) }
+.note-surface .md-callout.md-tint-blue { --key: var(--blue) }
+.note-surface .md-callout.md-tint-purple { --key: var(--violet) }
+.note-surface .md-callout.md-tint-amber { --key: var(--amber) }
+.note-surface .md-callout.md-tint-red { --key: var(--danger) }
+.note-surface .md-callout.md-first .md-strong { color: var(--key) }
+.note-surface .md-callout.md-first { padding-top: 14px; border-top-left-radius: 12px; border-top-right-radius: 12px }
+.note-surface .md-callout.md-last { padding-bottom: 14px; border-bottom-left-radius: 12px; border-bottom-right-radius: 12px }
+.md-callout .callout-icon { position: absolute; top: 12px; left: 11px; width: 28px; height: 28px; color: var(--key) }
+.md-callout .callout-icon:hover:not(:disabled) { color: var(--key); background: var(--base) }
+.md-callout .callout-icon .icon { vertical-align: -.21em; stroke-width: 1.95 }
+.md-callout .md-inline-code { background: var(--base); color: var(--key); font-size: .9em }
+.md-callout-name strong { color: var(--key); font-weight: 610 }
+.md-rule { color: var(--muted); position: relative }
+.horizontal-rule { display: inline-block; width: 100%; height: 1px; background: var(--stroke); vertical-align: middle }
+.note-surface .md-meta, .note-surface .md-code, .note-surface .mode-source {
+  font-family: var(--code-font,var(--mono)); font-feature-settings: normal; font-size: calc(var(--note-size) * .9);
+  letter-spacing: 0; line-height: var(--leading); tab-size: var(--tab-size,4);
+}
+.note-surface .md-meta { color: var(--muted) }
+.note-surface .md-code {
+  padding: 0 18px; background: var(--surface); border-style: solid; border-color: transparent; border-width: 0 1px;
+}
+.note-surface .md-code-top { border-radius: 8px 8px 0 0; padding-top: 8px; padding-bottom: 5px; border-top-width: 1px; color: var(--muted) }
+.note-surface .md-code-bottom { border-radius: 0 0 8px 8px; border-bottom-width: 1px; line-height: .94; color: var(--muted) }
+.code-actions { display: inline-flex; align-items: center; justify-content: space-between; width: 100%; font: 500 12px var(--ui); color: var(--muted); user-select: none }
+.code-lang { padding: 5px 6px; margin-left: -6px }
+.code-lang .icon:first-child { margin-right: 7px }
+.code-lang .icon:last-child { margin-left: 6px }
+.code-actions .icon-button { margin-right: -7px }
+.note-surface .mode-source .cm-content { width: auto; max-width: none; margin: 0; flex: 1; padding: 24px; min-width: 0 }
+.note-surface .cm-scroller .cm-gutters {
+  background: var(--gutter-bg); border-right: 1px solid var(--gutter-line);
+  color: var(--gutter-ink); font-size: calc(var(--note-size) - 2px);
+}
+/* Source text is set at .9 of the note size, so its numbers follow that. */
+.note-surface .mode-source .cm-gutters { font-size: calc(var(--note-size) * .9 - 2px) }
+.note-surface .cm-scroller .cm-gutterElement {
+  padding: 0 10px; display: flex; flex-direction: column; align-items: flex-end;
+  line-height: 1; font-variant-numeric: tabular-nums; overflow: hidden;
+}
+/* Line numbers follow the first visual line, including for wrapped text. */
+.note-surface .cm-scroller .cm-gutterElement::before {
+  content: ''; flex: none; height: clamp(0px,calc(50% - .5em),.65em);
+}
+.note-surface .mode-source .cm-content:not(.cm-lineWrapping) { min-width: min-content }
+.note-surface .cm-scroller .cm-activeLine { background-color: var(--accent-faint) }
+.note-surface .cm-scroller .cm-activeLineGutter { background-color: var(--gutter-active); color: var(--gutter-active-ink) }
+.mode-source .syn-heading { color: var(--ink); font-weight: 610 }
+.mode-source .syn-link { text-decoration: underline; color: var(--blue) }
+.mode-source .syn-marker,.syn-comment { color: var(--muted) }
+.syn-keyword { color: var(--violet) }
+.syn-property, .syn-function { color: var(--blue) }
+.syn-string { color: var(--green) }
+.syn-number { color: var(--pink) }
+.syn-comment { font-style: italic }
+.note-surface .mode-live .cm-line:not(.md-code) .syn-comment { color: inherit }
+.note-surface .cm-content .cm-searchMatch { outline: 0; background: var(--amber-bg); box-shadow: 0 0 0 1px var(--amber) }
+.note-surface .cm-content .cm-searchMatch-selected { background: var(--selection); box-shadow: 0 0 0 1px var(--accent) }
+/* Find: a small floating card at the top right of the pane, over the text. The panel strip itself
+   takes no height, so opening Find doesn't push the note down. Like the switches in Settings, it
+   uses fills instead of lines: fields like the Settings search box, a raised chip for an option
+   that is on, and one 6px step for the card's padding and the space between its rows. */
+#panes .cm-panels.cm-panels-top { height: 0; overflow: visible; border: 0; background: none; z-index: 40 }
+#panes .cm-panel.cm-search {
+  position: absolute; top: 10px; right: 16px; display: flex; gap: 2px;
+  width: min(440px, calc(100% - 24px)); padding: 6px; border-radius: 12px;
+  font: 12.5px var(--ui); color: var(--body); background: var(--raised);
+  border: 1px solid transparent; box-shadow: var(--shadow);
+  animation: find-in .12s ease-out;
+}
+/* Light cards are lifted by their shadow alone; dark ones keep a hairline, as popups do. */
+#panes[data-theme=dark] .cm-panel.cm-search { border-color: var(--line) }
+@keyframes find-in { from { opacity: 0; transform: translateY(-4px) } }
+@media (prefers-reduced-motion: reduce) { #panes .cm-panel.cm-search { animation: none } }
+/* One grid for both rows, so the replace field and its buttons line up under the ones above. */
+#panes .cm-search .find-rows {
+  display: grid; flex: 1; min-width: 0; align-items: center;
+  grid-template-columns: minmax(0,1fr) max-content repeat(4,32px); gap: 6px 2px;
+}
+#panes .cm-search .find-row { display: contents }
+#panes .cm-search .find-replace .find-field { grid-column: 1 }
+#panes .cm-search .find-replace > :nth-child(2) { grid-column: 3 }
+#panes .cm-search .find-replace > :nth-child(3) { grid-column: 4 }
+/* A field matches the Settings search box: same height, corners, fill, icon and type, with focus
+   shown by the caret alone. The option chips sit inside it with an even 4px margin. */
+#panes .cm-search .find-field {
+  display: flex; align-items: center; gap: 3px; min-width: 0; height: 36px; padding: 0 4px 0 10px;
+  border: 1px solid transparent; border-radius: 8px; background: var(--chrome); color: var(--muted);
+}
+#panes[data-theme=dark] .cm-search .find-field { background: #12151a }
+#panes .cm-search .find-field > .icon { flex: none }
+#panes .cm-search .find-input {
+  flex: 1; min-width: 0; height: 100%; padding: 0; margin: 0 5px 0 8px; border: 0; outline: none;
+  background: transparent; color: var(--ink); font: 13px var(--ui); user-select: text;
+}
+/* Replace has no icon of its own; its text starts under the Find text (16px icon + 8px). */
+#panes .cm-search .find-replace-field .find-input { margin-left: 24px }
+#panes .cm-search .find-input::placeholder { color: var(--muted) }
+#panes .cm-search .find-options { display: flex; gap: 3px }
+#panes .cm-search .find-option {
+  width: 26px; height: 26px; border-radius: 6px; color: var(--muted); background: transparent;
+  transition: background-color .15s, color .15s, box-shadow .15s;
+}
+#panes .cm-search .find-option:hover:not(:disabled) { color: var(--ink); background: transparent }
+#panes .cm-search .find-option[aria-pressed=true],
+#panes .cm-search .find-option[aria-pressed=true]:hover:not(:disabled) {
+  color: var(--accent-ink); background: var(--raised); box-shadow: 0 1px 3px rgba(22,26,40,.14);
+}
+#panes[data-theme=dark] .cm-search .find-option[aria-pressed=true],
+#panes[data-theme=dark] .cm-search .find-option[aria-pressed=true]:hover:not(:disabled) {
+  background: var(--down); box-shadow: 0 1px 3px rgba(0,0,0,.35);
+}
+@media (prefers-reduced-motion: reduce) { #panes .cm-search .find-option { transition: none } }
+/* The count sits as far from the field as the arrow icons do from their own button edges. */
+#panes .cm-search .find-count {
+  padding: 0 2px 0 8px; white-space: nowrap;
+  color: var(--muted); font-size: 11.5px; font-variant-numeric: tabular-nums;
+}
+#panes .cm-search[data-status=empty] .find-count,
+#panes .cm-search[data-status=invalid] .find-count { color: var(--danger) }
+#panes .cm-search .find-action { width: 32px; height: 32px; border-radius: 8px; color: var(--icon) }
+#panes .cm-search .find-expand {
+  align-self: stretch; width: 22px; height: auto; border-radius: 8px; color: var(--muted);
+}
+#panes .cm-search .find-expand .icon { transition: transform .15s }
+#panes .cm-search.replacing .find-expand .icon { transform: rotate(90deg) }
+@media (prefers-reduced-motion: reduce) { #panes .cm-search .find-expand .icon { transition: none } }
+.stacked #panes .cm-panel.cm-search { right: 8px; top: 6px }
+@media (max-width: 520px) {
+  #panes .cm-search .find-rows { grid-template-columns: minmax(0,1fr) max-content repeat(3,32px) }
+  #panes .cm-search .find-action[aria-label='Select all matches'] { display: none }
+}
+[data-width=full] #workspace .mode-live:not(.page-mode) .cm-content {
+  flex: 1; min-width: 0; width: auto; margin: 0 18px;
+}
+#workspace.split .cm-content { padding-top: 33px }
+#workspace.stacked .cm-content { padding: 18px 0 17vh }
+
+/* Tables use independent text areas to preserve native IME composition and selection. */
+.md-table {
+  display: block; position: relative; cursor: default; font: min(.92em,19px)/1.5 var(--note-font);
+  color: var(--body); letter-spacing: -.007em; user-select: none; white-space: normal;
+  margin: 0 -20px; padding-bottom: 19px; outline: none;
+}
+.grid-scroll { overflow-x: auto; overflow-y: hidden; width: 100% }
+.grid-surface { position: relative; margin: 0 20px; padding: 19px 0 1px; width: calc(100% - 40px) }
+.md-table .grid {
+  table-layout: fixed; border-collapse: separate; border-spacing: 0;
+  color: var(--body); font: inherit; cursor: default; width: 100%;
+}
+.grid th, .grid td {
+  padding: 6px 12px; position: relative; vertical-align: middle;
+  color: var(--body); background: var(--base);
+  border-right: 1px solid var(--line); border-bottom: 1px solid var(--line);
+}
+.grid th { background: var(--surface); border-top: 1px solid var(--line); font-weight: 590; color: var(--ink) }
+.grid td:first-child, .grid th:first-child { border-left: 1px solid var(--line) }
+.grid th:first-child { border-top-left-radius: 10px }
+.grid th:last-child { border-top-right-radius: 10px }
+.grid tr:last-child td:first-child { border-bottom-left-radius: 10px }
+.grid tr:last-child td:last-child { border-bottom-right-radius: 10px }
+.grid-input {
+  cursor: text; overflow: hidden; display: block; width: 100%; height: 22px; border: none;
+  user-select: text; line-height: 22px; overflow-wrap: anywhere; resize: none; white-space: pre-wrap;
+}
+.grid-input.formatted:not(:focus) {
+  position: absolute; left: 0; top: 0; opacity: 0; pointer-events: none; height: 100% !important;
+}
+.cell-preview { cursor: text; line-height: 22px; white-space: pre-wrap; overflow-wrap: anywhere }
+.grid-input:focus + .cell-preview { display: none }
+.md-table:focus-within .selected { background: var(--accent-faint) }
+.md-table.multi:focus-within .selected { background: var(--accent-soft); border-color: var(--accent-line) }
+.grid td:focus-within, .grid th:focus-within { box-shadow: inset 0 0 0 1.5px var(--accent) }
+.grid-grip,.add-col,.add-row,.grid-actions {
+  opacity: 0; pointer-events: none; position: absolute;
+  transition: opacity .1s; color: var(--muted);
+}
+.grid-grip { border-radius: 4px; cursor: grab; z-index: 2 }
+.grid-grip.col-grip { width: 33px; height: 15px; top: -18px; left: calc(50% - 16px) }
+.grid-grip.row-grip { height: 28px; width: 15px; left: -18px; top: calc(50% - 14px) }
+.add-col, .add-row { background: var(--surface); border-radius: 4px }
+/* A narrow table sits left, centered or right per Settings (--place-shift is
+   0, .5 or 1). The plus buttons follow its edges. */
+.md-table { --place-shift: var(--table-shift,.5) }
+.md-table { --place-start: max(20px, calc(20px + (100% - 40px - var(--grid-size,100%)) * var(--place-shift,0))) }
+.md-table[data-place=left],.md-table[data-place=justify] { --place-shift: 0 }
+.md-table[data-place=center] { --place-shift: .5 }
+.md-table[data-place=right] { --place-shift: 1 }
+.grid-surface { margin-left: var(--place-start) }
+.add-col { left: min(calc(100% - 18px), calc(var(--place-start) + var(--grid-size) + 3px)); width: 16px; height: calc(100% - 39px); top: 19px }
+.add-row { bottom: 0; width: min(calc(100% - 40px), var(--grid-size)); height: 16px; left: var(--place-start) }
+.grid-actions {
+  align-items: center; display: flex; padding: 3px; right: 20px; top: -35px; z-index: 4;
+  border-radius: 8px; background: var(--raised); border: 1px solid var(--line); box-shadow: var(--shadow);
+}
+.grid-actions .icon-button { width: 25px; height: 25px; color: var(--soft) }
+.grid-actions .separator { margin: 0 4px }
+#toolbar .grid-actions {
+  position: static; opacity: 1; pointer-events: auto; padding: 0; transition: none;
+  border: 0; background: none; box-shadow: none;
+}
+#toolbar .grid-actions .icon-button { height: 28px; width: 29px; margin: 0 1px }
+#toolbar .grid-actions .icon { height: 16px; width: 16px }
+#workspace.under-680 #toolbar[data-side=top].editing-table .block-type,
+#workspace.under-680 #toolbar[data-side=top].editing-table .block-type + .separator { display: none }
+#workspace.under-590 #toolbar[data-side=top] .grid-actions .icon-button { width: 25px; margin: 0 }
+#workspace.under-475 #toolbar[data-side=top].editing-table > .tool,
+#workspace.under-475 #toolbar[data-side=top].editing-table > .separator { display: none }
+.md-table:hover .grid-grip,.md-table:focus-within .grid-grip,
+.md-table:hover .add-col,.md-table:focus-within .add-col,
+.md-table:hover .add-row,.md-table:focus-within .add-row,
+.md-table:focus-within .grid-actions,.grid-actions:hover {
+  opacity: 1; pointer-events: auto;
+}
+.col-resize,.row-resize { position: absolute; z-index: 1; border-radius: 3px }
+.col-resize { width: 5px; right: -3px; top: 0; bottom: 4px; cursor: col-resize }
+.row-resize { height: 5px; bottom: -3px; left: 0; right: 3px; cursor: row-resize }
+.col-resize:hover,.row-resize:hover,.row-resize:active,.col-resize:active { background: var(--accent-line) }
+
+/* Block renderers */
+.preview-block { display: block; position: relative; font: inherit; width: 100%; white-space: normal }
+.preview-content { overflow: auto; padding: 16px 35px; border: 1px solid transparent; border-radius: 12px; text-align: center }
+.md-math .preview-content { padding: 5px 35px; border-color: transparent }
+.md-math:hover .preview-content { background: var(--panel) }
+.preview-content svg { max-width: 100%; height: auto }
+.diagram-pending {
+  display: flex; align-items: center; justify-content: center; min-height: 70px;
+  color: var(--muted); font: 450 12.5px var(--ui);
+}
+.diagram-pending::before {
+  content: ''; width: 11px; height: 11px; margin-right: 8px; border-radius: 50%;
+  border-width: 2px; border-style: solid; border-color: var(--accent) var(--stroke) var(--stroke);
+  animation: render-diagram .8s linear infinite;
+}
+@keyframes render-diagram { to { transform: rotate(1turn) } }
+.preview-error {
+  display: flex; align-items: center; background: var(--danger-bg); color: var(--danger);
+  border-radius: 8px; font: 13px/1.65 var(--ui); padding: 14px;
+}
+.preview-error span { flex: 1; margin: 0 12px; min-width: 0; overflow-wrap: break-word }
+.edit-block,.image-reset,.image-handle,.image-size {
+  position: absolute; border: 1px solid var(--line); border-radius: 6px; opacity: 0;
+  background: var(--raised); box-shadow: var(--control-shadow); color: var(--soft);
+  transition: opacity .14s;
+}
+.edit-block,.image-reset { top: 8px; right: 8px }
+.picture {
+  position: relative; display: block; width: fit-content; max-width: 100%; user-select: none;
+  margin-left: var(--place-left,0px); margin-right: var(--place-right,0px);
+}
+/* Each kind starts from its own default in Settings; a block's own alignment wins. */
+.md-image,.media-row-block {
+  --place-left: var(--image-left,auto); --place-right: var(--image-right,auto); --place-justify: var(--image-justify,center);
+}
+.md-mermaid { --place-left: var(--diagram-left,auto); --place-right: var(--diagram-right,auto) }
+[data-place=left],[data-place=justify] { --place-left: 0px; --place-right: 0px; --place-justify: flex-start }
+[data-place=center] { --place-left: auto; --place-right: auto; --place-justify: center }
+[data-place=right] { --place-left: auto; --place-right: 0px; --place-justify: flex-end }
+
+/* A diagram's frame hugs the drawing so its controls sit at its edges. */
+.preview-block.md-mermaid:not(.editing) {
+  width: fit-content; max-width: 100%; margin-left: var(--place-left,auto); margin-right: var(--place-right,auto);
+}
+.preview-block > .image-handle,.preview-block > .image-size { display: none }
+.preview-block.md-mermaid:not(.editing):hover > .image-handle,
+.preview-block.md-mermaid:not(.editing).resizing > .image-handle,
+.preview-block.md-mermaid:not(.editing).resizing > .image-size { display: block; opacity: 1 }
+.preview-block > .image-reset { right: 72px }
+.preview-block.md-mermaid:not(.editing):hover > .image-reset { opacity: 1 }
+.preview-block.editing > .image-reset { display: none }
+
+/* Up to three pictures or diagrams sit side by side, packed together and
+   placed like the text. They shrink together when the row runs out of room. */
+.media-row-block { display: block; position: relative; white-space: normal; user-select: none }
+.media-row {
+  display: flex; flex-wrap: nowrap; align-items: center; gap: 32px;
+  justify-content: var(--place-justify,flex-start);
+}
+.media-row.wrapping { flex-wrap: wrap }
+.media-cell { position: relative; flex: 0 1 auto; min-width: 0 }
+.media-cell.editing { flex: 1 0 100% }
+.media-cell .picture { margin: 0; cursor: pointer }
+.media-cell .preview-block.md-mermaid:not(.editing) { margin: 0 }
+.media-cell .preview-content { padding: 10px }
+.media-tools {
+  position: absolute; top: 6px; right: 6px; display: flex; gap: 1px; padding: 2px; z-index: 2;
+  border: 1px solid var(--line); border-radius: 7px; background: var(--raised); box-shadow: var(--control-shadow);
+  opacity: 0; pointer-events: none; transition: opacity .14s;
+}
+.media-tools .icon-button { width: 23px; height: 23px; color: var(--soft) }
+.media-cell:hover .media-tools,.media-cell:focus-within .media-tools { opacity: 1; pointer-events: auto }
+.media-cell.editing .media-tools,.media-cell .preview-block .edit-block { display: none }
+.media-cell .image-reset { top: 6px; right: auto; left: 6px }
+
+/* A square plus just outside the right edge adds a picture or diagram beside.
+   It leaves the layout when hidden, so it never makes the note scroll sideways. */
+.add-beside {
+  position: absolute; top: 50%; left: calc(100% + 8px); width: 26px; height: 26px; margin-top: -13px; z-index: 3;
+  border: 1px solid var(--line); border-radius: 7px; background: var(--raised);
+  box-shadow: var(--control-shadow); color: var(--soft); display: none;
+}
+.picture:hover > .add-beside,.preview-block:not(.editing):hover > .add-beside,
+.media-row-block:hover .add-beside,.add-beside:focus,
+.add-beside[aria-expanded=true] { display: inline-flex; opacity: 1 }
+/* Bridge the gap so moving the pointer to the button keeps it shown. */
+.add-beside::before { content: ''; position: absolute; right: 100%; top: -8px; bottom: -8px; width: 10px }
+.media-row.wrapping .add-beside,.preview-block.editing > .add-beside,.picture.resizing > .add-beside { display: none }
+.picture img { display: block; width: 100%; max-width: 100%; height: auto; border-radius: 8px }
+.image-handle { right: 5px; bottom: 5px; cursor: nwse-resize; width: 24px; height: 24px }
+.image-size { top: 7px; left: 7px; padding: 2px 7px; font: 12px var(--ui) }
+.picture:hover button,.picture.resizing .image-size,.picture.resizing .image-handle,
+.preview-block:hover .edit-block,.preview-block:focus-within button { opacity: 1 }
+.katex { white-space: normal }
+
+.note-surface .md-block-source {
+  font-family: var(--code-font,var(--mono)); background: var(--surface); padding: 0 10px; font-size: .91em;
+  letter-spacing: 0; color: var(--soft);
+}
+.md-empty-prompt::before {
+  content: "Type / for commands"; color: var(--faint); position: absolute;
+  pointer-events: none; font-size: .94em; font-weight: 400; letter-spacing: normal;
+}
+
+/* In-place equation and diagram source, with a live rendering directly below. */
+.preview-block.editing {
+  border: 1px solid transparent; border-radius: 11px; overflow: hidden;
+  background: var(--panel); box-shadow: none;
+}
+.block-source { background: var(--surface); border-bottom: 1px solid var(--line) }
+.block-heading {
+  display: flex; align-items: center; color: var(--soft);
+  font: 560 12px/1.4 var(--ui); padding: 9px 11px 3px 16px;
+}
+.block-heading > .icon { margin-right: 7px; color: var(--accent-ink) }
+.block-done {
+  margin-left: 11px; font: 530 12px var(--ui); color: var(--on-accent); height: 27px;
+  padding: 0 11px; border-radius: 6px; background: var(--accent);
+}
+.block-done .icon { margin-right: 4px; stroke-width: 2.3 }
+.block-done:hover:not(:disabled) { background: var(--accent-hover); color: var(--on-accent) }
+.block-input {
+  display: block; resize: none; width: 100%; padding: 9px 16px 15px; user-select: text;
+  color: var(--ink); max-height: 35vh; min-height: 50px;
+  font: .91em/1.6 var(--code-font,var(--mono)); letter-spacing: 0; tab-size: var(--tab-size,4); overflow-wrap: anywhere;
+}
+.editing .preview-content { border: 0; border-radius: 0; padding: 20px }
+.editing.md-math .preview-content { padding: 8px 20px }
+.preview-content.preview-error { text-align: left; padding: 16px 40px 16px 16px; white-space: pre-wrap }
+.preview-error + .edit-block { opacity: 1 }
+.empty-block { font: 13px var(--ui); color: var(--muted) }
+
+.mode-live .cm-content,.paper-text { text-align: var(--text-align,left) }
+.md-code,.md-meta,.md-block-source,.md-table,.md-align-left { text-align: left }
+.md-align-center { text-align: center }
+.md-align-right { text-align: right }
+.md-align-justify { text-align: justify }
+#toolbar .alignment { padding: 0 5px }
+.alignment .icon + .icon { margin-left: 4px }
+.menu .selected-option { font-weight: 600; color: var(--accent-ink) }
+.menu .selected-option::after { content: ''; width: 6px; height: 6px; border-radius: 50%; background: var(--accent) }
+.under-385 #toolbar[data-side=top] .alignment .i-chevron-down { display: none }
+
+/* Highlight cells and rendered blocks when selected from the surrounding note. */
+.md-table.multi:focus-within .grid .selected, .md-table .grid .document-cell {
+  background: var(--selection); border-color: var(--accent-line); box-shadow: inset 0 0 0 1px var(--base);
+}
+.note-surface .md-code.document-code { background: var(--selection) }
+.preview-block.document-selected::after {
+  position: absolute; content: ''; top: 0; left: 0; right: 0; bottom: 0; border-radius: 12px;
+  pointer-events: none; background: var(--selection); opacity: .5; box-shadow: inset 0 0 0 2px var(--accent-line);
+}
+.preview-block .copy-preview { right: 40px }
+.preview-block.editing .copy-preview { display: none }
+.preview-block .preview-content { user-select: none; cursor: default }
+
+/* Read-only GDSII preview. The canvas uses CSS pixels for pan and zoom. */
+.layout-view,.layout-empty { display: flex; flex-direction: column; width: 100%; height: 100% }
+.layout-empty { align-items: center; justify-content: center; font-weight: 560; padding: 20px; text-align: center }
+.layout-empty .icon { margin-bottom: 14px; color: var(--muted) }
+.layout-empty span { margin-top: 7px; font-weight: 430; color: var(--soft) }
+.layout-bar {
+  display: flex; align-items: center; height: var(--top); flex: none; padding: 0 16px;
+  background: var(--base); border-bottom: 1px solid var(--line);
+}
+.layout-bar > .icon { color: var(--accent-ink); margin-right: 10px }
+.layout-bar .layout-cell {
+  justify-content: space-between; width: min(46%,230px); min-width: 65px; padding: 0 10px;
+  background: var(--surface); height: 32px; border: 1px solid var(--stroke); border-radius: 7px;
+}
+.layout-cell .icon { margin-left: 8px }
+.layout-zoom { min-width: 60px; text-align: center; font-size: 12px; font-variant-numeric: tabular-nums }
+.layout-bar .icon-button { background: var(--surface); border: 1px solid transparent }
+.layout-bar .icon-button:last-child { margin-left: 7px }
+.layout-stage { position: relative; min-height: 0; flex: 1 }
+.layout-canvas {
+  display: block; width: 100%; height: 100%; outline: 0; touch-action: none; cursor: grab;
+  background: var(--base) radial-gradient(var(--line) .9px,transparent 1px) 0 0 / 16px 16px; color: var(--ink);
+}
+.layout-canvas:active { cursor: grabbing }
+.layout-message,.layout-info {
+  position: absolute; pointer-events: none; background: var(--base); color: var(--soft);
+  border: 1px solid var(--line); border-radius: 7px; padding: 5px 9px; font-size: 12px;
+}
+.layout-message { left: 50%; top: 50%; transform: translate(-50%,-50%); text-align: center }
+.layout-message.warning { top: 10px; transform: translateX(-50%); background: var(--amber-bg); color: var(--amber) }
+.layout-info { left: 14px; bottom: 14px; font-variant-numeric: tabular-nums }
+.all-layers { padding: 3px 6px; color: var(--accent-ink) }
+.layer-row { width: 100%; padding: 8px; justify-content: flex-start }
+.layer-swatch {
+  display: inline-flex; align-items: center; justify-content: center; width: 17px; height: 17px;
+  color: white; background: var(--layer-color); border: 1px solid var(--layer-color);
+  margin-right: 10px; border-radius: 5px;
+}
+.layer-swatch .icon { stroke-width: 2.5 }
+.layer-row[aria-pressed=false] { color: var(--muted) }
+.layer-row[aria-pressed=false] .layer-swatch { background: transparent; color: transparent }
+.layer-count { margin-left: auto; color: var(--muted); font-size: 12px }
+.layout-legend .detail span { margin-left: 10px }
+.split:not(.stacked) .layout-bar,.under-475 .layout-bar { padding: 0 7px }
+.split:not(.stacked) .layout-bar > .icon,.under-475 .layout-bar > .icon { display: none }

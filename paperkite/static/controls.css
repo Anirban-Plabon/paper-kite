@@ -1,0 +1,161 @@
+#layers { position: relative; z-index: 50 }
+#tooltip {
+  position: fixed; z-index: 200; font: 450 11.7px/1.45 var(--ui); background: var(--ink);
+  color: var(--base); max-width: min(395px,95vw); padding: 5px 9px; border-radius: 6px;
+  box-shadow: 0 2px 6px rgba(10,8,17,.11); pointer-events: none; overflow-wrap: anywhere;
+}
+/* Light overlays are lifted by their shadow alone; dark ones keep a hairline, since shadows barely show. */
+.popup, .modal {
+  color: var(--body); background: var(--raised);
+  border: 1px solid transparent; box-shadow: var(--shadow);
+}
+:root[data-theme=dark] .popup, :root[data-theme=dark] .modal { border-color: var(--line) }
+.popup {
+  position: fixed; z-index: 70; border-radius: 14px; overflow: auto;
+  max-height: min(540px, var(--popup-room, calc(100vh - 16px))); max-width: calc(100vw - 16px);
+  overscroll-behavior: contain;
+}
+.menu { width: 245px; min-width: 205px; padding: 6px; outline: none }
+.menu .row-button { height: 33px; color: var(--body); font-weight: 440; font-size: 12.8px }
+.menu.note-menu { width: 304px; min-width: 0; max-height: var(--popup-room,calc(100vh - 16px)) }
+.note-menu .row-button { height: 30px; padding: 0 12px }
+.note-menu kbd { margin-left: 16px }
+.menu .row-button .icon { width: 16px; color: var(--icon) }
+.menu .danger .icon { color: var(--danger) }
+.menu-divider { margin: 5px 4px; height: 1px; background: var(--line) }
+.menu-label { padding: 8px 10px }
+.choice.highlight { background: var(--hover); color: var(--ink) }
+/* Lists move the highlight with the pointer, so it alone marks the row: a separate hover fill
+   would leave two rows lit once the arrow keys move away from the pointer. */
+.choice:not(.highlight):hover:not(:disabled) { background: transparent }
+.choice.highlight.danger { background: var(--danger-bg) }
+.choice.highlight .icon:not(.danger *) { color: var(--body) }
+.choice:focus,body.keyboard .choice:focus { outline: none }
+.slash-list { width: 261px; max-height: min(360px, 56vh, var(--popup-room,56vh)); padding: 5px }
+.block-choice {
+  display: flex; text-align: left; width: 100%; padding: 6px 7px;
+  align-items: center; justify-content: flex-start;
+}
+.block-symbol {
+  display: flex; flex: none; color: var(--soft); background: var(--surface); margin-right: 11px;
+  width: 34px; height: 34px; justify-content: center; align-items: center; border-radius: 6px;
+  border: 1px solid transparent;
+}
+.choice-title { font-size: 13px; font-weight: 550; line-height: 1.4 }
+.choice-description { font-size: 11.5px; color: var(--muted); margin-top: 1px }
+
+.modal-cover {
+  position: fixed; top: 0; right: 0; bottom: 0; left: 0; display: flex; align-items: center; justify-content: center;
+  padding: 22px; background: rgba(24,23,41,.23); z-index: 55;
+}
+:root[data-theme=dark] .modal-cover { background: rgba(5,5,12,.5) }
+.modal {
+  display: flex; flex-direction: column; width: 430px; max-width: calc(100vw - 44px);
+  max-height: calc(100vh - 44px); border-radius: 19px; overflow: hidden; position: relative;
+  box-shadow: 0 3px 8px rgba(24,22,45,.07),0 20px 85px rgba(24,22,45,.2);
+  animation: appear 110ms ease-out;
+}
+@keyframes appear { from { transform: translateY(-3px); opacity: .4 } to { transform: translateY(0); opacity: 1 } }
+.modal-heading { display: flex; flex-shrink: 0; align-items: center; padding: 19px 20px 0 24px; margin-bottom: 19px }
+.modal h2 { flex: 1; color: var(--ink); font-size: 18px; line-height: 1.4; letter-spacing: -.027em; font-weight: 650; overflow-wrap: anywhere }
+.modal-form { overflow: auto; padding: 0 24px 22px }
+.form-label { font-weight: 530; color: var(--body); display: block; font-size: 12.6px; min-width: 0 }
+.form-label .field { margin-top: 7px }
+.modal-form > .form-label + .form-label { margin-top: 16px }
+.field {
+  display: block; font: 420 13.5px/1.5 var(--ui); letter-spacing: -.012em;
+  background: var(--base); border: 1px solid var(--stroke); border-radius: 10px; padding: 8px 11px;
+  height: 38px; width: 100%; color: var(--ink); user-select: text;
+}
+.field::placeholder,.quick-input::placeholder { color: var(--faint); font-weight: 400 }
+.dropdown, .dropdown-option {
+  display: flex; align-items: center; justify-content: space-between; text-align: left;
+  min-width: 0; cursor: pointer; user-select: none;
+}
+.dropdown .icon, .dropdown-option .icon { margin-left: 6px; color: var(--soft) }
+/* Text fields show focus by their caret alone. A select is a button with no outline of its own:
+   open or just chosen from, it stays as it is. Only Tab navigation rings it. */
+.dropdown:focus-visible { outline: none }
+body.keyboard .dropdown:focus { outline: none; border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent) }
+.dropdown-list {
+  max-height: min(310px,var(--popup-room,50vh)); padding: 4px; border-radius: 11px; outline: none;
+}
+.dropdown-option { width: 100%; padding: 0 7px; font-weight: 440; height: 32px }
+.dropdown-option[aria-selected=true] { color: var(--accent-ink); font-weight: 590 }
+.dropdown-option .icon { stroke-width: 2.25 }
+.dropdown-list::-webkit-scrollbar { width: 6px }
+.dialog-message { line-height: 1.65; color: var(--soft); overflow-wrap: anywhere }
+.form-error:not(:empty) { font-size: 12px; color: var(--danger); margin-top: 13px }
+.modal-footer { display: flex; justify-content: flex-end; align-items: center; margin-top: 24px }
+.modal-footer > button + button { margin-left: 9px }
+.source-dialog { width: 565px }
+.field.code-input { resize: vertical; padding: 13px; font: 14px/1.6 var(--mono); min-height: 125px; height: 236px; max-height: 48vh; white-space: pre; tab-size: 2 }
+.form-label + .code-input { margin-top: 14px }
+.conflict { width: 470px }
+.conflict-actions button { padding: 0 11px }
+
+.quick {
+  align-self: flex-start; width: 565px; margin-top: min(12vh,120px);
+  max-height: min(520px, 74vh);
+}
+.quick-field { border-bottom: 1px solid var(--line); padding: 0 17px; display: flex; align-items: center; flex-shrink: 0; height: 58px; color: var(--icon) }
+.quick-input { min-width: 0; flex: 1; padding: 0 12px; color: var(--ink); font-size: 15px; user-select: text }
+.quick-field kbd { border: 1px solid var(--stroke); background: var(--surface); border-radius: 4px; padding: 2px 5px; margin: 0 }
+.quick-list { padding: 6px 7px 9px; min-height: 0; overflow: auto }
+.result { padding: 9px 11px; display: flex; justify-content: flex-start; width: 100%; color: var(--body); text-align: left }
+.result .icon { margin-right: 11px; color: var(--muted) }
+.result-text { flex: 1; font-size: 13px; min-width: 0 }
+.result-sub { font-size: 11.7px; color: var(--muted); margin-top: 2px }
+.no-results { color: var(--muted); font-size: 13px; text-align: center; padding: 29px 0 }
+.quick-footer { display: flex; align-items: center; padding: 10px 18px; font-size: 11px; color: var(--muted); background: var(--surface); border-top: 1px solid var(--line) }
+.quick-footer .icon { margin-right: 3px }
+.quick-footer .i-arrow-down { margin-left: -3px; margin-right: 6px }
+.quick-footer .i-corner-down-left { margin: 0 7px 0 16px }
+
+#announcer { position: fixed; left: 50%; transform: translateX(-50%); bottom: 44px; z-index: 95 }
+.toast {
+  display: flex; align-items: center; background: var(--ink); color: var(--base); font-size: 12.8px;
+  font-weight: 440; padding: 8px 10px 8px 14px; border-radius: 8px; box-shadow: var(--shadow);
+  max-width: min(550px,92vw); overflow-wrap: anywhere;
+}
+.toast > .icon { color: var(--accent-soft); margin-right: 9px }
+.toast.error { color: var(--danger); background: var(--danger-bg); border: 1px solid var(--danger) }
+.toast.error > .icon, .toast.error button { color: var(--danger) }
+.toast > .icon-button { margin-left: 9px; width: 23px; height: 23px; color: inherit }
+.toast-action { padding: 4px 7px; margin-left: 7px; font-weight: 600; text-decoration: underline }
+.toast button:hover:not(:disabled) { color: var(--ink); background: var(--base) }
+
+@media(prefers-reduced-motion: reduce) {
+  *,*::after,*::before { animation-duration: 0s !important; transition-duration: 0s !important }
+}
+
+.form-label + .dialog-message { margin-top: 16px; font-size: 12.5px }
+
+.style-preview {
+  display: flex; align-items: center; background: var(--surface); font-size: 15px;
+  padding: 12px 14px; margin-bottom: 17px; font-weight: 570; border-radius: 11px;
+}
+.style-preview .icon { margin-right: 10px }
+.icon-options { display: grid; grid-template-columns: repeat(8,minmax(0,1fr)); gap: 3px; margin: 9px 0 18px }
+.item-symbol { border-radius: 9px; height: 35px; width: 100% }
+.item-symbol[aria-pressed=true] { color: var(--accent-ink); background: var(--accent-soft) }
+.swatch-row,.color-options { display: flex; align-items: center; margin: 0; justify-content: space-between }
+.swatch-row { margin: 11px 0 10px }
+.style-dialog .name-color { margin: 0 0 9px; padding: 0 3px }
+.color-options { flex: 1 }
+.item-color,.swatch-row .color-well { border-radius: 6px; height: 24px; width: 24px }
+.item-color .icon { color: white; stroke-width: 3; visibility: hidden }
+.item-color[aria-pressed=true] .icon { visibility: visible }
+/* The check alone marks the chosen color, so no swatch carries a second ring around its edge. */
+.item-color:hover:not(:disabled),.swatch-row .color-well:hover { filter: brightness(1.12) }
+.item-color:focus-visible,body.keyboard .item-color:focus,.swatch-row .color-well:focus-visible {
+  outline: 2px solid var(--accent); outline-offset: 2px;
+}
+.swatch-row .color-well { margin: 0 3px 0 17px }
+.reset-item { height: 28px; color: var(--soft); font-size: 12px }
+.reset-item .icon { margin-right: 6px }
+.style-dialog .modal-footer { margin-top: 12px }
+@media(max-width:390px) {
+  .item-color,.swatch-row .color-well { width: 20px; height: 20px }
+  .swatch-row .color-well { margin-left: 9px }
+}

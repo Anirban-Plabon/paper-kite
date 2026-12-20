@@ -1,0 +1,27 @@
+search plus minus x check check-check circle-check circle-alert dot circle circle-help info lightbulb
+triangle-alert circle-x octagon-alert bookmark star heart
+file-text file file-plus file-plus-2 files file-pen file-clock file-code-2 file-search file-down
+folder folder-open folder-plus folders folder-tree book book-open book-marked notebook notebook-pen library
+settings command sliders-horizontal keyboard user-round user-round-pen vault panel-left panel-right
+panel-left-close panel-left-open panel-right-close panel-right-open panels-top-left columns-2 rows-2 rows-3
+chevron-down chevron-right chevron-left chevron-up chevrons-up-down chevrons-left chevrons-down-up
+arrow-left arrow-right arrow-up arrow-down arrow-up-right corner-down-left undo-2 redo-2
+list-tree table-of-contents hash tags tag text-search list list-ordered list-checks square-check
+type text-align-start pilcrow heading-1 heading-2 heading-3 heading-4 heading-5 heading-6
+bold italic strikethrough underline highlighter link link-2 unlink code code-xml square-code
+quote message-square-text square-dashed image image-plus table table-2 grip-vertical grip-horizontal
+sigma function-square workflow network brackets braces terminal clipboard copy trash-2 ellipsis ellipsis-vertical
+pen-line pencil square-pen eye pencil-line book-open-text refresh-cw maximize-2 minimize-2 expand
+clock clock-3 calendar calendar-days hard-drive external-link history sun moon monitor palette
+rotate-ccw replace replace-all wrap-text align-left align-center align-right remove-formatting
+mouse-pointer-2 type-outline text-cursor-input scan-text chart-no-axes-gantt archive-restore
+folder-input
+text-align-center text-align-end text-align-justify merge download printer file-output
+paintbrush flower briefcase graduation-cap coffee leaf rocket flask-conical folder-heart sticky-note
+notebook-text arrow-down-to-line arrow-up-to-line layout-list book-copy
+music map-pin globe flag
+layers
+zoom-in
+zoom-out
+scan
+case-sensitive whole-word regex text-cursor brush-cleaning

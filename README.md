@@ -1,215 +1,205 @@
-# paper-kite
+# Paper Kite
 
-An offline markdown note editor with Obsidian-style live preview: markup such as `**` and `#`
-hides, and the text shows formatted while you type, in one pane. Notes are plain `.md` / `.txt`
-files in a folder (the *vault*). No AI, no network access.
+Paper Kite is a local Markdown editor for Python 3.12 with a desktop window and a browser mode. Run `paperkite` in a folder to open it as a vault. Your notes are UTF-8 files you can open with any text editor.
 
-It is a clean rewrite of paper-pile for a fixed environment: RHEL 8, Python 3.12 (3.9+ works),
-a fixed list of Python libraries, a remote display and no GPU. The design and the feature tiers
-are in [`concepts_brief.md`](concepts_brief.md).
+![Paper Kite showing the note tree, live editor, outline and tags](docs/workspace.png)
 
-## Status: Tiers 1, 2 and 3 are built
+## Test before installing
 
-**Tier 1 — daily editor**
+On Ubuntu or WSL, run this in the project directory.
 
-- Open a vault folder; the last vault reopens on start.
-- File tree: new note, new folder, rename (F2), delete (Del) — delete moves to `<vault>/.trash/`.
-- Live preview: headings, bold / italic / strikethrough, inline code, links, bullet and numbered
-  lists, task lists with clickable checkboxes, quotes, horizontal rules, fenced code with
-  syntax colouring (Python, JS/TS, JSON, C/C++, SQL, HTML, CSS, YAML, shell, Tcl, Verilog, Perl,
-  TOML, Kotlin, Java, Scala, C#, Go, Rust) in a bordered box with a language header and line numbers. **Ctrl+E** switches to the raw source.
-- `[[wikilinks]]` (`[[Note]]`, `[[folder/Note]]`, `[[Note|shown text]]`): click to open; a link
-  to a missing note creates it.
-- Tabs, restored on the next start.
-- Quick switcher (**Ctrl+O**), find / replace in the note (**Ctrl+F** / **Ctrl+H**).
-- Autosave (half a second after you stop typing). Crash recovery. A note edited outside the app
-  reloads by itself; if you were editing it too, nothing is overwritten and a banner lets you
-  choose *Keep my version* or *Use the version on disk* (the other version goes to history).
-- Light and dark themes. The layout follows the user's reference design (2026-12-10): the
-  editor sits in a white rounded card on a light grey window; the sidebar on the left has labelled
-  actions (New note, Search in notes, Open note, Images, Trash), the notes, and your profile card
-  with theme / settings / help buttons below it; tabs are pills in the card's toolbar. Lucide line
-  icons, the bundled Inter font, subtly raised buttons, a small settings page.
-
-**Tier 2 — the full notes app**
-
-- **Search** in all notes (**Ctrl+Shift+F**): every word must appear; `"a phrase"`; `#tag`. Click a
-  result line to jump to it.
-- **Backlinks**, **outline** (**Ctrl+Shift+O**) and **tags** in the side pane (**Ctrl+L**).
-  Clicking a `#tag` in a note searches for it.
-- **Rename-safe links**: renaming or moving a note or folder rewrites `[[links]]` and relative
-  `[text](path.md)` / `![image](path.png)` links in every note, including the moved note's own
-  image links. Notes changed outside the app at that moment are left alone (the status bar says so).
-- **File tree**: drag notes and folders onto a folder to move them; Ctrl / Shift + click and
-  Shift + arrows select several (Del moves them all to the trash); Enter opens; Esc clears.
-- **Math** with KaTeX: `$x^2$` inline, `$$ … $$` blocks (shown as TeX with a preview while the
-  caret is inside). **Callouts**: `> [!note] Title` (tip, warning, danger, … change the colour) and
-  paper-pile's `> **Note:** …`. **Front matter** (`---` block at the top) shows as a properties box.
-- **Tables** are edited in place: click a cell and type (Tab / Shift+Tab next / previous cell,
-  Enter the cell below, Esc leaves); buttons add or delete rows and columns. The note keeps a tidy
-  markdown table. Ctrl+E shows the markdown.
-- **Images**: paste or drop an image into a note; it is saved in `<vault>/.image/` and linked as
-  `![image](.image/pasted-….png)`. Drag the corner to resize (the width goes into the link:
-  `![image|480](…)`). Web images are not loaded (no network).
-- **Version history** of every note (⋯ → Version history, or right-click a tab): see any saved
-  version or what changed since, restore it with one click — Ctrl+Z in the note undoes the restore.
-  **Trash** (⋯ → Open trash): restore deleted notes to where they were.
-- **Split view** (the split button beside ⋯, or Ctrl+Enter in the quick switcher): two notes side by side, or
-  the same note twice — both sides stay in step as you type.
-- **Export** (⋯): HTML (one self-contained file: images and math fonts are embedded), PDF (A4),
-  Markdown (wikilinks become ordinary links), and **print**.
-- **Slash menu**: type `/` at the start of a line or after a space for headings, lists, tasks,
-  quote, callout, code block, table, math, link, divider, properties. Right-click in a note: Cut /
-  Copy / Paste, Format and Insert. **Command palette** (**Ctrl+P**) runs any command by name.
-- Optional **line numbers** (Settings, or ⋯ → Line numbers).
-
-**Tier 3 — extras** (calendar and daily notes were dropped by the user, 2026-12-10)
-
-- **Mermaid diagrams**: a ```` ```mermaid ```` code block is drawn as a diagram (the code shows,
-  with a preview below, while the caret is inside). The diagram library loads only when a note
-  has a diagram. Exported to HTML / PDF as pictures.
-- **Page breaks** (**Ctrl+Enter**, or `/` → Page break) are written `---/` on a line of their own.
-  **Page view** (⋯ → Page view, or the command palette): *Page lines* draws a dashed "Page N" line
-  where each PDF page starts; *Real pages* shows the note on sheets of paper. The layout is the
-  PDF's own, so the pages match the export exactly. Drag a page line to make the page start at
-  another line (it moves the break, or adds one).
-- **Smart Paste**: HTML from web pages, chat answers, Google Docs or Word is pasted as clean
-  markdown (headings, lists, tables, code with its language, math). **Ctrl+Shift+V** pastes raw.
-- **Templates** (also called snippets): notes in `<vault>/.template/` (shown in the file tree).
-  `/` → Template or ⋯ → Insert template puts one at the caret, with `{{title}}`, `{{date}}`,
-  `{{time}}` and `{{date:DD MMMM YYYY}}` filled in. Command palette → New template makes one.
-- **Embeds**: `![[Note]]` or `![[Note#Heading]]` alone on a line shows that note (or section)
-  inside this one; a click opens it.
-- **Folding**: the chevron beside a heading folds its section (Ctrl+Shift+[ / ]).
-- **Zoom**: Ctrl + mouse wheel, Ctrl+= / Ctrl+-, Ctrl+0 back to 100 % (per note, not saved).
-- **Alignment**: ⋯ → Align note, or right-click → Format → Align block. Kept outside the note
-  (Markdown has no alignment); code blocks stay left-aligned.
-- **Text colour**, `==highlight==` and underline: right-click → Format. Colour is written
-  `<span style="color:red">…</span>`, so other apps show it too.
-- **Comments**: right-click → Add comment writes `%%comment%%` after the selection. Off the caret it
-  is hidden and its line gets a pin in the margin; click the pin to edit, recolour or delete.
-  Comments are never exported.
-- **Tidy note** (**Shift+Alt+F**): one empty line between blocks, headings and rules written one
-  way, tables aligned — the note means the same; Ctrl+Z undoes it.
-- **Note colours** (⋯ → Note colour): `color: red` in the front matter tints the tab and the
-  properties box. **Folder looks**: right-click a folder for its colour, icon, and Pin to top.
-- **Gallery** (⋯ → Gallery): every image in the vault, which notes show it, copy path, move to trash.
-- **Profile**: your name and picture (Settings → Profile) on the card at the bottom of the sidebar.
-- **Feature switches** in Settings: Diagrams and Smart Paste can be turned off. **Minimal
-  settings** (on by default) lists only the essentials; the search field always finds everything.
-
-## Run
-
-Copy the whole `paper-kite` folder to the machine, then:
-
-```sh
-./run.sh ~/notes          # open ~/notes as the vault
-./run.sh                  # reopen the last vault (or pick one with Open vault)
-./run.sh --self-check     # check Python, libraries, display, web files and the editor engine
-./run.sh --debug          # also log to the terminal
-./run.sh --devtools       # Chromium inspector at http://127.0.0.1:9222 (same machine only)
+```bash
+bash test.sh
 ```
 
-`PAPER_KITE_PYTHON=/path/to/python` picks the interpreter (default: `./.venv` if present, then
-`python3.12`, then `python3`). In a Wayland session (WSLg, GNOME) Qt uses Wayland; over remote X
-it uses X11. `QT_QPA_PLATFORM=xcb` forces X11. `--gpu` allows GPU drawing; it is off by default for remote displays.
+This opens the editor directly from the source files in your browser. The script creates an isolated Python 3.12 environment without pip, a sample vault in `.test-env/Notes`, and separate settings in `.test-env/config`. It leaves the wheel and your normal environment alone. Changes in the sample vault persist between runs. If you use **Open vault** to select a real folder, edits there will change its files.
 
-### If the window does not appear
+Keep the terminal open. If the browser does not appear, open the full local link printed in the terminal. Wait for **Saved**, then press Ctrl+C to stop. Use `bash test.sh --check` to run the Python browser and vault tests without opening a browser.
 
-Run `./run.sh --self-check`. Each line says PASS / FAIL / INFO. Common causes on a server:
+## Open your own notes
 
-- **"Qt can open the display: FAIL"** — Qt's X11 plugin is missing system libraries. The check
-  lists them (for example `libxcb-xinerama.so.0`); they must be installed by an administrator.
-- **"editor starts in QtWebEngine: FAIL"** — the window opens but the editor area shows an error
-  panel instead of a blank page. *Copy details* copies the editor's last console messages.
-- **Running as root** — Chromium's sandbox is switched off automatically (`--no-sandbox`).
+From the project directory on Ubuntu or WSL, run these commands to create a notes folder and open it. This uses the Python 3.12 standard library and the editor bundled in this project. You can skip pip and apt.
 
-The log file is in `~/.local/state/paper-kite/log/` (path printed by `--self-check`).
+```bash
+mkdir -p "$HOME/Notes"
+python3.12 -m paperkite --browser "$HOME/Notes"
+```
 
-## Keyboard
+Keep the terminal open while you edit. On WSL the app tries to open your Windows browser. If it doesn't appear, open the complete local URL printed in the terminal, including the part after `#`. That link gives access to your local session, so keep it private. Wait for **Saved** before stopping the app with Ctrl+C.
 
-| Key | Action |
-|---|---|
-| Ctrl+O | Open note (quick switcher; Ctrl+Enter opens it on the other side) |
-| Ctrl+P | Command palette |
-| Ctrl+Shift+F | Search in all notes |
-| Ctrl+Shift+O | Outline of the note |
-| Ctrl+N | New note |
-| Ctrl+W | Close tab |
-| Ctrl+Tab / Ctrl+Shift+Tab | Next / previous tab |
-| Ctrl+E | Live preview ↔ source |
-| Ctrl+B | Show / hide the sidebar (from search: back to the notes) |
-| Ctrl+L | Show / hide the side pane (outline, backlinks, tags) |
-| Ctrl+F / Ctrl+H | Find / replace in the note |
-| Ctrl+, | Settings |
-| `/` | Slash menu |
-| Ctrl+Enter | Page break at the caret |
-| Shift+Alt+F | Tidy the note |
-| Ctrl+Shift+V | Paste without Smart Paste |
-| Ctrl + wheel, Ctrl+= / Ctrl+-, Ctrl+0 | Zoom the note's text / back to 100 % |
-| Ctrl+Shift+[ / Ctrl+Shift+] | Fold / unfold the section at the caret |
-| F2 / Del (file tree) | Rename / move to trash (Del works on several selected items) |
+## Install the paperkite command
 
-Open vault has no shortcut any more (Ctrl+Shift+O is the outline, as in paper-pile): use the
-library button beside the vault name at the top of the sidebar, the profile card's menu, or
-Settings → Vault → Change….
+For a permanent command in your Ubuntu or WSL shell, run the included installer from the project directory. It installs the supplied wheel offline into `.venv` and links its executable to `$HOME/.local/bin/paperkite`. It leaves system Python alone. Keep the project at the same path.
 
-## Where things are stored
+```bash
+bash install.sh
+export PATH="$HOME/.local/bin:$PATH"
+mkdir -p "$HOME/Notes"
+cd "$HOME/Notes"
+paperkite
+```
 
-| What | Where |
-|---|---|
-| Your notes | the vault folder, as plain files |
-| Pasted / dropped images | `<vault>/.image/` |
-| Note templates | `<vault>/.template/` |
-| Deleted notes | `<vault>/.trash/` (same folder layout) |
-| Settings | `~/.config/paper-kite/settings.json` |
-| Open tabs, version history, recovery, alignment and folder looks (`view.json`) | `~/.local/share/paper-kite/vaults/<vault>-<id>/` |
-| Profile picture | `~/.config/paper-kite/avatar.*` |
-| Log | `~/.local/state/paper-kite/log/paper-kite.log` |
+If your shell already includes `$HOME/.local/bin` on its PATH, you can skip the export. In future, run `paperkite` from any notes directory or pass a folder such as `paperkite "$HOME/Notes"`. To use the project environment just for this shell, run `source .venv/bin/activate` in the project directory.
 
-History and recovery are kept outside the vault on purpose: SQLite is not safe on NFS, and the
-vault stays clean. Search, backlinks and tags read the notes into memory (only changed files are
-read again), so there is no index file to go stale. `PAPER_KITE_HOME=/some/folder` puts all app files in one folder instead.
+### Window options
+
+- The app uses browser mode in WSL, Linux root shells, and environments without Qt. The Python process handles the files and listens only on the local loopback address. No account, external service, Node.js installation or downloaded JavaScript is required.
+- Use `paperkite --browser` to choose browser mode or `paperkite --no-open` to print the launch link. Use **Open vault** to enter a folder on the machine running Python. In WSL, use a Linux path. Browser-reserved shortcuts may require using the matching toolbar or menu command.
+- For a native window on a graphical desktop, use a regular user account and a Python 3.12 environment with PyQt5 and PyQtWebEngine. From the project directory, install with `python3.12 -m pip install ".[desktop]"` inside a virtual environment. Then run `paperkite --desktop`. On Windows, use `py -3.12` in place of `python3.12`.
+
+## Write and organize
+
+- **Start writing.** An empty vault opens an editable guide. It becomes a file only when you edit it or explicitly save it. Use **New note** to start a separate file. Choose a name and location, then type under the heading.
+- **Navigate.** Expand a folder to make it the default for new notes. The plus beside **Files** creates a note at the root. Right-click a note or folder for its actions. The star adds a favorite. Choose **Vault** at the lower left to open a different folder or return to a recent vault.
+- **Move a note.** Drag a file from the tree or Favorites onto a folder. Pause over a closed folder to expand it. Drop onto **Files** or **Vault** to move to the root. You can also choose **More actions → Move to folder** or **Move to folder…** in the command palette. Paper Kite refuses name collisions and offers **Undo** after a move.
+- **Open or link a note.** Drop a file from the tree onto an editor pane or its tab strip to open it there. Hold Alt while dropping into the text to insert a relative Markdown link.
+- **Resize or collapse a sidebar.** Drag its handle toward the edge of the window to hide it. Use the buttons beside Paper Kite and the tab bar to reopen the sidebars, or press Ctrl+Shift+L and Ctrl+Shift+R. The narrow rail keeps search, new note, new folder, open vault, command palette, settings and profile available.
+- **Split a tab.** Click the split icon above the editor. Open another note in the active pane, or switch one pane to **Source** to see the same note in two modes. Narrow windows stack the panes and their tab groups vertically. Drag the dividers to resize. Drag tabs to reorder them or move them between panes. Click the split icon again to merge.
+- **Jump to a section.** Click a heading in **Outline**. Type `#research` or `#work/project` to add a tag. Choose a tag under **Tags** to search the vault. The plus beside a note's tags appends a tag to the note.
+- **Use Markdown.** Choose **Insert** or open the `/` menu on a blank line. Click a heading, quote or code block to edit its Markdown in place. Use the toolbar for headings, formatting, links, lists, tasks and quotes. Use `/divider` for a rule, `> [!TIP]` for a tip or `> [!WARNING]` for a warning. Click a callout icon to change its type or a checkbox to toggle it.
+- **Close pairs as you type.** Typing `(`, `[`, `{`, `"` or a backtick adds its closer, so `[[` becomes `[[]]` for a note link. Type the closer to step over it. Backspace between an empty pair removes both. Select text and type `*`, `_`, `~`, `=` or `$` to wrap it. Type the mark again for `**bold**`, `~~strike~~` or `==highlight==`. With nothing selected these marks stay single, so lists, prices and names like `snake_case` are unaffected. Press Enter after an opening ```` ``` ````, `~~~` or `$$` line to add the closing fence. Code files close the pairs of their format. Single quotes close in SPICE, Spectre, VHDL and Python but not in SKILL, Tcl or Verilog, where `'` starts a symbol or literal. Fenced code in a note uses the pairs of its language. Turn this off with **Settings → Editor → Auto-close pairs**.
+- **Align text.** Use **Text alignment** to align a paragraph or selection left, center, right or justified. Enter keeps the alignment of a paragraph. Non-default alignment uses a small HTML comment such as `<!-- paperkite-align center -->`. Source view shows it, and aligning left removes it. Pictures, narrow tables and diagrams each have their own default under **Settings → Editor → Layout** (**Pictures**, **Tables** and **Diagrams**), and all three start centered. Rows of pictures and diagrams follow the **Pictures** setting. Click a picture, or select a range that includes pictures, tables and diagrams, to align them with the same menu. While you edit a diagram, the toolbar offers **Diagram alignment**. A picture keeps its comment after the image, a table in its `paperkite-table` comment, and a diagram in its fence, as in ```` ```mermaid align=right ````.
+- **Link notes.** Both `[label](../Plan.md)` and `[[Plan|label]]` open local notes. Use a folder path to distinguish notes with the same name. **Backlinks** shows mentions of the open note elsewhere in the vault. Select a result to jump to its source line. [See a backlink example](docs/backlinks.png).
+- **Merge two notes.** Open the destination and choose **More actions → Merge note**. Pick the source, the start or end of the destination, and a blank line or horizontal rule. You can also right-click the source in the tree and choose **Merge into current note…**. The source stays in place. Ctrl+Z undoes the merge in one step.
+- **Customize a file or folder.** Right-click the item and choose **Icon and color…**. Pick a symbol and a preset or custom color, then optionally turn on **Also color the name**. These choices stay in the vault session and follow moves and renames made in Paper Kite.
+- **Dock the formatting toolbar.** Drag its grip to the top (default), left or right placeholder. Click the grip to cycle positions or focus it and press Up, Left or Right. Paper Kite remembers your choice. Undo and Redo move with the formatting tools. The top bar shows Back and Forward, then Favorite, Page view and Export before Split. In **Settings → General → Tab bar buttons** you can show or hide each of them and add a **Mode** button that switches between live preview and Markdown source, a **Find** button or a **Color mode** button that cycles Light, Dark and System. The **Remove extra blank lines** button sits in the tab bar by default. Turn off **Clean up** there to hide it. **Trim blank lines** in the command palette still removes them. While the editor is split, the Split button stays so you can merge. With it hidden, choose **More actions → Split editor**.
+
+## Live settings
+
+Press `Ctrl+,` or choose **Settings** in the lower left. Your edits save locally as you go. Switch to Outline, Tags or Backlinks without losing your place in Settings. Close the Settings tab with its × to return to the previous panel. Escape also closes it while you are working in the panel. Click your avatar to jump to the profile.
+
+The status bar shows the total number of Markdown lines, including blank lines. Wrapping a long line leaves the count unchanged. You can also find the total in **Outline → Note details**.
+
+- **General** includes the local profile, vault location, file extensions, toolbar position and visibility, status bar visibility, and which buttons the tab bar shows. Resetting display preferences preserves your name and notes.
+- **Appearance** includes Light, Dark and System modes. Choose an accent swatch or enter a six-digit hex code. The large logo square and “Kite” use the exact accent. The small square uses the opposite hue by default. Set **Opposite color** to customize it, or use the reset arrow or any preset swatch to restore automatic pairing. The accent also tints the workspace around the editor, marks the current note and colors the Insert button and switches. The editor page stays neutral. Existing custom sidebar colors become accents on upgrade.
+- **Editor** controls fonts, size, spacing, text width, source line numbers, smart paste, auto-closing pairs and page layout. The sidebar logo uses **Font family** for “Paper” and **Code font** for “Kite”. Inter is bundled. Other choices use local fonts with fallbacks. Choose **Text width → Full width** to use the space between the pane edges with a small writing margin. Page view keeps its paper margins.
+- **Files** controls which file types Paper Kite can open and edit. Leave only **Read** checked for viewing. Checking **Write** also enables **Read**. Clearing **Read** clears both boxes, closes matching tabs after saving pending edits, and prevents those files from reopening. GDSII supports viewing only. These settings apply to the editor and leave filesystem permissions unchanged.
+- **Numbered headings** adds hierarchical numbers to H1, H2 and H3 in live preview, the outline, page view, HTML and PDF. For example, the first H3 under section 1.3 reads 1.3.1. Numbers update as headings change. Markdown files keep the original headings.
+
+**Smart paste** converts formatted web or chat selections into Markdown, including headings, lists, emphasis, links, tables and code fences. It prefers Markdown supplied by the clipboard. Use plain-text paste or switch to **Source** for unconverted text. You can turn smart paste off in **Settings → Editor**.
+
+![Accent colors in the Settings tab](docs/settings.png)
+
+## Page view and export
+
+Click the book in the top bar or choose **Page view** from **More actions**. Keep typing on the sheets. Enter adds real line breaks and moves following text onto the next sheet as space runs out. Backspace closes the space again. Automatic page boundaries add nothing to the Markdown file.
+
+Press **Ctrl+Enter** (**Cmd+Enter** on Mac) in body text to start a new page. To use **Enter** on an empty line, enable **Settings → Editor → Page view → Page break on Enter**. Backspace at the start of the next page removes the manual break. Manual breaks are saved as `<!-- paperkite-page-break -->` lines and carry through to PDF. Both panes share page settings. Automatic zoom fits each pane independently.
+
+In **Settings → Editor → Page view**, choose A4, A5, US Letter or US Legal and a margin of 12, 20 or 25 mm. **Automatic** fits the width of the pane up to actual size. **Whole page** fits the sheet vertically as well. Fixed zoom levels allow horizontal scrolling in narrow panes. Zoom only changes the on-screen size.
+
+![Page view with the Editor preferences open](docs/pages.png)
+
+Use the download icon or **More actions → Export note**. You can also search for an export format in the command palette.
+
+| Format | What you get |
+| --- | --- |
+| PDF | The current page layout, including paper size, margins, fonts and rendered blocks. The desktop app opens a save dialog. In browser mode choose **Save as PDF** in the print dialog, keep scale at 100% and disable browser headers and footers. |
+| HTML | A standalone page with embedded styles, bundled fonts, local images, diagrams and math. Links to other notes remain relative. |
+| Markdown | A UTF-8 copy of the current source, including comments, code fences and relative attachment paths. Keep referenced image files with the copy. |
+
+## Tables and images
+
+Insert a table with `/table` or type a Markdown pipe table with a header separator. Click a cell to edit. Tab moves between cells, Enter moves down, and Shift reverses either direction. Tab at the end adds a row. Escape exits the table.
+
+- Drag the right edge of a cell to change column width or its bottom edge to change row height.
+- Click the grip above a column or beside a row to select it. Drag the grip or use the arrow buttons to move it. The top row is always the Markdown header.
+- Drag across cells, Shift-click, or use Shift with arrow keys to select a rectangle. Copy, cut, paste and Delete work on the selection. Paste tab-separated rows from a spreadsheet to expand a table.
+- Drag a selection from outside the table to highlight individual cells as you pass through them. With smart paste on, copied cells paste as an editable table even when the selection includes surrounding text. The first copied row becomes the header. Unselected corners stay blank.
+- Select text in a cell or a range of cells and apply inline formatting with the toolbar. Leave a cell to see its styled text, links and inline math. Alt-click a link or tag to edit its Markdown.
+- Hover for the plus buttons or open table options to insert and remove rows or columns, align columns, reset sizes or remove the table. **Place table left, center or right** positions a table that is narrower than the text. Tables are centered by default.
+
+The toolbar shows table controls while editing a cell. The status bar identifies the selected cell or range. Press Escape to return to the note.
+
+![A four-cell selection with the table toolbar and vault tags in dark mode](docs/table.png)
+
+Use `/image`, paste an image, or drop an image into the note. Paper Kite copies it into an `assets` folder beside the note. Drag the bottom-right handle to resize it. The reset control returns to natural size.
+
+Hover a picture or a Mermaid diagram and click the square plus just outside its right edge to add a picture or diagram beside it. A row holds up to three items, packed side by side and placed like the text. They shrink together when the row runs out of room. Drag the bottom-right handle of any picture or diagram, in a row or on its own, to resize it. A diagram's width is saved in its fence, as in ```` ```mermaid width=420 ````. Hover an item for buttons that move it left or right or remove it from the row. Removing the second-to-last item turns the row back into a single block. Click a diagram in a row to edit its source. A row is stored between `<!-- paperkite-row -->` and `<!-- /paperkite-row -->`, so other Markdown readers show its items one after another.
+
+Tables use standard pipe syntax. Custom dimensions live in a `<!-- paperkite-table … -->` comment below the table. Image widths use the optional suffix in `![Coast|320](assets/coast.jpg)`. Other Markdown editors may ignore sizing or show the suffix as part of the alt text.
+
+## Code, math and diagrams
+
+Use `/code` to insert a fenced block. Click its language name to change languages. Python, JavaScript, TypeScript, HTML, CSS, SQL, JSON, C/C++, Java, YAML and shell have syntax highlighting.
+
+Use `/math` for a KaTeX equation or type `$x^2$` inline. Use `/mermaid` to draw a diagram. The source opens inside the note with a live preview underneath. Click a rendered block or its pencil to edit it again. Changes autosave as you type. **Done**, Ctrl+Enter and Escape close the source field and keep the edits. Undo reverses edits. In Markdown source mode, the commands insert editable fences directly.
+
+Use the copy button to copy the source inside an equation or diagram. Select across rendered blocks to copy the underlying Markdown with its delimiters.
+
+![Editing a Mermaid flowchart inline with the left sidebar collapsed](docs/inline.png)
+
+````markdown
+$$
+\int_0^1 x^2\,dx = \frac{1}{3}
+$$
+
+```mermaid
+flowchart LR
+    Collect --> Write --> Review
+```
+````
+
+![A split view with a survey table, equation, Mermaid flowchart and Python block](docs/split.png)
+
+[See the same notes stacked in a narrow window](docs/stacked.png)
+
+## Keyboard shortcuts
+
+| Action | Shortcut |
+| --- | --- |
+| New note, new folder | Ctrl+N, Ctrl+Shift+N |
+| New tab, close tab | Ctrl+T, Ctrl+W |
+| Cycle tabs, select tab | Ctrl+Tab, Ctrl+1 through Ctrl+9 |
+| Split or merge panes | Ctrl+\ |
+| Search the vault | Ctrl+K or Ctrl+P |
+| Find in note | Ctrl+F |
+| In Find: next, previous, select all matches | Enter, Shift+Enter, Alt+Enter |
+| In Find: match case, whole word, regular expression | Alt+C, Alt+W, Alt+R |
+| In Replace: replace, replace all | Enter, Ctrl+Alt+Enter |
+| Command palette | Ctrl+Shift+P |
+| Open a vault | Ctrl+O |
+| Save now | Ctrl+S |
+| Toggle live preview and source | Ctrl+Shift+M |
+| Toggle left or right sidebar | Ctrl+Shift+L, Ctrl+Shift+R |
+| Bold, italic, inline code | Ctrl+B, Ctrl+I, Ctrl+E |
+| Strikethrough, link | Ctrl+Shift+X, Ctrl+L |
+| Heading level | Ctrl+Alt+1 through Ctrl+Alt+6 |
+| Undo, redo | Ctrl+Z, Ctrl+Shift+Z |
+| Back, forward | Alt+Left, Alt+Right |
+| Rename file, refresh vault | F2, F5 |
+| Settings | Ctrl+, |
+
+Use Command in place of Ctrl on macOS.
+
+## Storage and recovery
+
+Paper Kite reads `.md`, `.markdown` and `.mdown` files up to 16 MB. It skips hidden entries, symbolic links, directory junctions and common dependency folders. It displays local PNG, JPEG, BMP, WebP and GIF images up to 24 MB. Remote images and embedded HTML are not executed or downloaded.
+
+Changes autosave after a short pause. Paper Kite checks on window activation or F5 for changes from other applications. If another editor has saved a different version, choose **Save a copy** to keep both versions. Choose another location for the copy if the original folder is gone. Renaming a file leaves its contents and links in other notes alone.
+
+Moving a note updates its relative inline Markdown links to recognized notes and local images. Image files remain in place. Links in other notes, reference definitions and wiki links are left unchanged. If those links include the old folder path, update them manually.
+
+Deleted items move to `.paperkite-trash` inside the vault. Click **Undo** in the notification or recover the file from that folder. Deleting a folder moves all its contents, including non-Markdown files. Preferences, recent vaults and per-vault tab sessions are stored under the OS application configuration directory, separate from the Markdown files.
 
 ## Development
 
-The target machine needs no build step. A developer machine with Node rebuilds the editor:
+Python handles vault operations and storage. Qt WebChannel connects the native window to CodeMirror 6. Browser mode uses the same editor and file operations through a local HTTP session. Browser assets in `paperkite/static` are ready to use. To change the JavaScript, rebuild from `web/` with Python 3.12 and Node.js 20 or later.
 
 ```sh
-editor_src/build.sh          # CodeMirror 6 -> paper_kite/web/editor.js + BUILD_INFO.json
+cd web
+npm ci
+npm run build
+cd ..
+python3.12 -m unittest discover -s tests -v
+node --test tests/*.test.mjs
 ```
 
-KaTeX (0.16.22) is bundled in the script; its CSS and woff2 fonts are copied to `web/katex/`.
-Two more scripts are built: `web/print.js` (lays the print page out on sheets) and
-`web/mermaid.js` (Mermaid 11.17.2, lowered to Chrome 83 with two extra polyfills; ~3.5 MB, loaded
-only when a note has a diagram).
-The bundle targets **Chrome 83**, the engine inside `PyQtWebEngine-Qt5==5.15.2` (measured, not
-assumed). esbuild lowers newer syntax; `editor_src/src/polyfills.js` adds missing built-ins
-(`Array.at`, `Object.hasOwn`, `String.replaceAll`, ...). No ES modules or chunks: one classic
-script, served by Python at `pk:/` (no file:// and no network port). The build also copies the
-Lucide icons listed in `editor_src/icons.txt` and converts Inter to TTF with fonttools + Brotli
-(both on the fixed list; developer machine only). npm runs in
-`~/.cache/paper-kite-build` because it fails on WSL drvfs mounts.
+The desktop integration tests are opt-in. They drive Qt with keyboard and mouse events and use the clipboard. On Linux, run them with an offscreen Qt platform.
 
 ```sh
-uv venv --python 3.12 .venv && uv pip install --python .venv/bin/python -r requirements-target.txt
-.venv/bin/python -m pytest -q          # core tests + the window scenarios (Qt offscreen)
-PAPER_KITE_SKIP_GUI=1 .venv/bin/python -m pytest -q   # core only
+PAPERKITE_GUI_TESTS=1 QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software QTWEBENGINE_CHROMIUM_FLAGS=--disable-gpu python3.12 -m unittest discover -s tests -v
 ```
 
-Layout:
+Third-party JavaScript and font notices are in [THIRD_PARTY.txt](paperkite/static/THIRD_PARTY.txt).
 
-```
-run.sh                  launcher
-paper_kite/core/        no Qt: vault, notes (safe saving), trash, history, recovery, config
-paper_kite/gui/         PyQt5: window, editor view + bridge, pk: scheme, theme, dialogs, self-check
-paper_kite/web/         built editor (editor.html/.css/.js, BUILD_INFO.json)
-editor_src/             editor source (live preview, wikilinks, polyfills) and build script
-tests/                  pytest; gui_scenarios.py drives the real window
-```
-
-UI changes follow [`docs/UI_RULES.md`](docs/UI_RULES.md) (lessons from paper-pile's design corrections).
-
-Rules: `paper_kite/core` imports no Qt and runs on Python 3.9+. Only libraries from the fixed
-list (see `requirements-target.txt`). CSS and JS must work in Chrome 83 (no `:has()`, no CSS
-nesting, no `@layer`).

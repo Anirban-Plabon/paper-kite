@@ -1,0 +1,2209 @@
+"""Opt-in integration tests for the installed Qt engine and bundled JS."""
+
+import json
+import os
+import re
+import tempfile
+import time
+import unittest
+from pathlib import Path
+from types import SimpleNamespace
+from unittest.mock import patch
+
+
+@unittest.skipUnless(
+    os.environ.get("PAPERKITE_GUI_TESTS") == "1", "Set PAPERKITE_GUI_TESTS=1 to run Qt"
+)
+class DesktopTest(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        global QApplication, Qt, QTest, QEventLoop, QTimer, QPoint, QMouseEvent, QEvent
+        global Window, Workspace, QFileDialog
+        from PyQt5.QtCore import QEvent, QEventLoop, QPoint, Qt, QTimer
+        from PyQt5.QtGui import QMouseEvent
+        from PyQt5.QtTest import QTest
+        from PyQt5.QtWidgets import QApplication, QFileDialog
+
+        from paperkite.desktop import Window
+        from paperkite.workspace import Workspace
+
+        cls.app = QApplication.instance() or QApplication(["paperkite-tests"])
+        cls.app.setOrganizationName("Paper Kite Tests")
+        cls.app.setApplicationName("Paper Kite Tests")
+        cls.app.setQuitOnLastWindowClosed(False)
+
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.directory = Path(self.temp.name)
+        self.vault = self.directory / "Notes"
+        self.vault.mkdir()
+        self.config = self.directory / "config"
+        self.errors = []
+
+    def start(self):
+        from paperkite.desktop import Page
+
+        def record(_, level, message, line, source):
+            if level == Page.ErrorMessageLevel:
+                self.errors.append(f"{source} line {line} — {message}")
+
+        capture = patch.object(Page, "javaScriptConsoleMessage", record)
+        capture.start()
+        self.addCleanup(capture.stop)
+        self.addCleanup(self.assertFalse, self.errors)
+        window = self.window = Window(Workspace(self.vault, self.config))
+        window.resize(1350, 850)
+        window.show()
+        window.activateWindow()
+        window.view.setFocus()
+
+        def finish():
+            window.allow_close = True
+            window.close()
+            window.deleteLater()
+            QTest.qWait(40)
+
+        self.addCleanup(finish)
+        self.until(lambda: not window.allow_close)
+        self.visible(".cm-content")
+
+    def until(self, condition, timeout=5):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            QTest.qWait(30)
+            if condition():
+                return
+        self.fail(f"Timed out waiting for {condition}. JS errors {self.errors}")
+
+    def js(self, code):
+        loop = QEventLoop()
+        data = []
+
+        def done(value):
+            data.append(value)
+            loop.quit()
+
+        self.window.page.runJavaScript(code, done)
+        timer = QTimer()
+        timer.setSingleShot(True)
+        timer.timeout.connect(loop.quit)
+        timer.start(3000)
+        loop.exec_()
+        timer.stop()
+        self.assertTrue(data, f"No JS result from {code}")
+        return data[0]
+
+    def visible(self, selector):
+        self.until(
+            lambda: self.js(
+                f"!!document.querySelector({json.dumps(selector)})?.getBoundingClientRect().height"
+            )
+        )
+
+    def point(self, selector):
+        self.visible(selector)
+        # A settings page can be taller than the inspector. Scroll its control
+        # into the visible area before sending a real pointer event.
+        self.js(f"""
+          (() => {{
+            const item = document.querySelector({json.dumps(selector)})
+            if (!item.closest('.settings-page')) return
+            const rect = item.getBoundingClientRect()
+            if (rect.top < document.querySelector('.settings-bar').getBoundingClientRect().bottom ||
+                rect.bottom > document.querySelector('#inspector-body').getBoundingClientRect().bottom)
+              item.scrollIntoView({{block:'center'}})
+          }})()
+        """)
+        rect = self.js(
+            "(()=>{const r=document.querySelector("
+            + json.dumps(selector)
+            + ").getBoundingClientRect();return [r.left + r.width/2,r.top+r.height/2]})()"
+        )
+        return QPoint(int(rect[0]), int(rect[1]))
+
+    def mouse(self, selector, modifier=None):
+        QTest.mouseClick(
+            self.window.view.focusProxy(),
+            Qt.LeftButton,
+            modifier or Qt.NoModifier,
+            self.point(selector),
+        )
+        QTest.qWait(50)
+
+    def drag(self, selector, dx, dy):
+        obj = self.window.view.focusProxy()
+        origin = self.point(selector)
+        dest = origin + QPoint(dx, dy)
+        QTest.mousePress(obj, Qt.LeftButton, Qt.NoModifier, origin)
+        QTest.qWait(35)
+        self.app.sendEvent(
+            obj,
+            QMouseEvent(
+                QEvent.MouseMove,
+                dest,
+                obj.mapToGlobal(dest),
+                Qt.NoButton,
+                Qt.LeftButton,
+                Qt.NoModifier,
+            ),
+        )
+        QTest.qWait(60)
+        QTest.mouseRelease(obj, Qt.LeftButton, Qt.NoModifier, dest)
+        QTest.qWait(60)
+
+    def key(self, key, modifier=None):
+        QTest.keyClick(self.window.view.focusProxy(), key, modifier or Qt.NoModifier)
+        QTest.qWait(40)
+
+    def type(self, text):
+        QTest.keyClicks(self.window.view.focusProxy(), text)
+        QTest.qWait(60)
+
+    def create(self, name):
+        self.mouse(".new-note")
+        self.visible(".modal input")
+        self.type(name)
+        self.key(Qt.Key_Return)
+        self.until(lambda: self.js("document.activeElement.classList.contains('cm-content')"))
+        return self.vault / (name + ".md")
+
+    def tree_options(self, path):
+        row = f".tree-row[data-path='{path}']"
+        self.visible(row)
+        self.js(f"document.querySelector({json.dumps(row + ' .tree-item')}).focus()")
+        self.mouse(row + " .tree-options")
+
+    def test_browser_editor_start_create_autosave_and_switch(self):
+        """Route fetch requests from the compiled browser UI through the HTTP handler."""
+        from PyQt5.QtCore import QUrl
+        from PyQt5.QtWebEngineWidgets import QWebEngineView
+
+        if __package__:
+            from .test_browser import Exchange
+        else:
+            from test_browser import Exchange
+
+        exchange = Exchange(Workspace(self.vault, self.config))
+        view = QWebEngineView()
+        self.window = SimpleNamespace(view=view, page=view.page())
+        self.addCleanup(QTest.qWait, 80)
+        self.addCleanup(view.deleteLater)
+        self.addCleanup(view.close)
+        # Embed styles for the socket-free test. The normal page requests them by URL.
+        page = exchange.send("/")[1].decode().replace('src="kite.svg"', "")
+        page = re.sub(r"<link [^>]*>|<script [^>]*></script>", "", page)
+        css = "".join(
+            exchange.send("/" + name + ".css")[1].decode()
+            for name in ("shell", "controls", "editor", "settings", "paper")
+        )
+        css = re.sub(r"@font-face\s*\{[^}]+\}", "", css)
+        page = page.replace("</head>", f"<style>{css}</style></head>")
+        loaded = []
+        view.loadFinished.connect(loaded.append)
+        view.resize(1280, 800)
+        view.show()
+        view.activateWindow()
+        view.setHtml(page, QUrl(exchange.url))
+        self.until(lambda: loaded)
+        self.assertTrue(loaded[0])
+        self.js("""
+            window.pending = []
+            const src = Object.getOwnPropertyDescriptor(HTMLImageElement.prototype,'src')
+            Object.defineProperty(HTMLImageElement.prototype,'src',{
+                ...src, set(value) { if (value !== 'kite.svg') src.set.call(this,value) }
+            })
+            window.fetch = (url,opts) => new Promise(resolve => {
+                pending.push({url,body:opts.body,headers:{...opts.headers,Origin:location.origin},resolve})
+            })
+        """)
+        self.js(exchange.send("/editor.js")[1].decode())
+
+        def process(condition):
+            def step():
+                item = self.js("pending[0] && JSON.stringify(pending[0])")
+                if item:
+                    data = json.loads(item)
+                    status, reply = exchange.send(data["url"], data["body"], data["headers"])
+                    self.assertEqual(status, 200, reply)
+                    self.js(
+                        "pending.shift().resolve({ok:true,status:200,json:async()=>("
+                        + reply.decode()
+                        + ")})"
+                    )
+                return condition()
+
+            self.until(step)
+
+        process(lambda: self.js("!!document.querySelector('.cm-content')"))
+        self.assertFalse(self.js("location.hash"))
+        self.mouse(".new-note")
+        self.type("Browser note")
+        self.key(Qt.Key_Return)
+        process(lambda: self.js("document.activeElement.classList.contains('cm-content')"))
+        self.type("Saved in the right folder")
+        note = self.vault / "Browser note.md"
+        process(lambda: note.is_file() and "Saved in the right folder" in note.read_text())
+        self.js("""
+            window.downloads = {}
+            HTMLAnchorElement.prototype.click = function() {
+              window.downloads[this.download] = this.href.startsWith('blob:')
+            }
+            window.print = () => {
+              window.printed = document.querySelector('.print-sheets').textContent
+            }
+        """)
+        for label, ext in (("Markdown", "md"), ("HTML", "html"), ("PDF", "pdf")):
+            self.mouse(".export-tool")
+            self.mouse(f"[aria-label='Export as {label}']")
+            if ext == "pdf":
+                self.until(lambda: self.js("window.printed?.includes('Saved in the right folder')"))
+                self.assertFalse(self.js("!!document.querySelector('.print-sheets')"))
+            else:
+                self.until(lambda ext=ext: self.js(f"downloads['Browser note.{ext}']"))
+        self.mouse(".show-settings")
+        self.mouse(".settings-nav [aria-label=Appearance]")
+        self.mouse("button.accent-option[aria-label='Cyan']")
+        self.assertFalse(self.js("!!document.querySelector('.modal')"))
+        self.assertEqual("#00ffff", self.js("document.documentElement.dataset.accent"))
+        process(
+            lambda: (
+                self.js("!pending.length")
+                and exchange.server.session.workspace.preferences.get("accentColor") == "#00ffff"
+            )
+        )
+        other = self.directory / "Second folder"
+        other.mkdir()
+        (other / "Read me.md").write_text("# A second vault")
+        self.key(Qt.Key_O, Qt.ControlModifier)
+        self.visible(".modal input")
+        self.type(str(other))
+        self.key(Qt.Key_Return)
+        process(lambda: self.js("document.querySelector('.md-h1')?.innerText === 'A second vault'"))
+        self.assertEqual("#00ffff", self.js("document.documentElement.dataset.accent"))
+        self.assertTrue(note.is_file())
+
+    def test_sidebar_handles_settings_tab_and_file_menu(self):
+        (self.vault / "Plan.md").write_text("# Plan")
+        (self.vault / "Work").mkdir()
+        self.start()
+        self.assertTrue(
+            self.js("""
+            (() => {
+              const rect = s => document.querySelector(s).getBoundingClientRect()
+              const a = rect('#toggle-left'), b = rect('#toggle-right')
+              return a.y === b.y && a.height === b.height && b.left > rect('#topbar').right
+                && a.y === rect('.logo').y && a.y === rect('.export-tool').y - 1
+            })()
+        """)
+        )
+        for side, distance in (("left", -190), ("right", 190)):
+            self.drag("#resize-" + side, distance, 0)
+            self.visible(f"#toggle-{side}[aria-expanded=false] .i-panel-{side}-open")
+            self.mouse("#toggle-" + side)
+            self.visible(f"#toggle-{side}[aria-expanded=true] .i-panel-{side}-close")
+        for selector in (".tree-row.current .tree-options", ".folder .tree-options"):
+            self.js(f"document.querySelector('{selector}').click()")
+            self.visible(".menu")
+            box = "document.querySelector('.menu').getBoundingClientRect()"
+            before = self.js(f"[{box}.x,{box}.y]")
+            QTest.mouseMove(self.window.view.focusProxy(), self.point(".menu"))
+            QTest.qWait(170)
+            self.assertEqual(before, self.js(f"[{box}.x,{box}.y]"))
+            self.assertGreater(before[0], 100)
+            self.key(Qt.Key_Escape)
+        self.mouse(".show-settings")
+        self.mouse(".settings-nav [aria-label=Editor]")
+        for panel in ("tags", "outline", "backlinks"):
+            self.mouse(f"[data-panel={panel}]")
+            self.visible(".settings-tab [aria-pressed=false]")
+            self.assertTrue(self.js("""
+                Array.from(document.querySelectorAll('#inspector-tabs .inspector-tab')).every(tab =>
+                  getComputedStyle(tab.closest('.settings-tab') || tab).backgroundColor !== 'rgba(0, 0, 0, 0)' &&
+                  tab.querySelector('.icon').getBoundingClientRect().width > 0 &&
+                  (tab.querySelector('span').offsetWidth > 0) === (tab.getAttribute('aria-pressed') === 'true'))
+            """))
+        self.mouse("[data-panel=settings]")
+        self.visible("[aria-label='Editor font']")
+        self.mouse("[aria-label='Close settings']")
+        self.visible("[data-panel=backlinks][aria-pressed=true]")
+        self.assertFalse(self.js("!!document.querySelector('.settings-tab')"))
+
+    def test_live_width_numbering_and_click_to_edit(self):
+        note = self.vault / "Story.md"
+        text = "# Story\n\n## A\n\n### B\n\n> Quote\n\n```js\nlet a = 1\n```\n\n## C\n\nEnd"
+        note.write_text(text)
+        self.start()
+        self.mouse(".show-settings")
+        self.mouse(".settings-nav [aria-label=Editor]")
+        self.mouse(".setting-choices.width [data-value=full]")
+        self.assertTrue(
+            self.js("""
+          document.querySelector('.cm-scroller').clientWidth -
+            document.querySelector('.cm-content').offsetWidth <= 40
+        """)
+        )
+        self.mouse("[aria-label='Numbered headings']")
+        self.mouse("[data-panel=outline]")
+        numbers = "Array.from(document.querySelectorAll('.heading-number'),n=>n.textContent.trim())"
+        self.assertEqual(self.js(numbers), ["1", "1.1", "1.1.1", "1.2"])
+        self.assertEqual(self.js("document.querySelector('.outline-entry').innerText"), "1 Story")
+        html = self.export_note("HTML", "html").read_text()
+        self.assertIn('<span class="heading-number">1.1.1 </span>B', html)
+        self.assertEqual(note.read_text(), text)
+        self.assertEqual(self.js("document.querySelector('#line-count').textContent"), "15 lines")
+        self.mouse(".md-h2")
+        self.visible(".md-h2 .md-syntax")
+        self.assertFalse(self.js("!!document.querySelector('.md-h1 .md-syntax')"))
+        self.mouse(".md-quote")
+        self.visible(".md-quote .md-syntax")
+        self.assertFalse(self.js("!!document.querySelector('.md-h2 .md-syntax')"))
+        self.mouse(".md-code:not(.md-code-top):not(.md-code-bottom)")
+        self.assertIn("```js", self.js("document.querySelector('.md-code-top').innerText"))
+        self.assertEqual(note.read_text(), text)
+        self.mouse(".md-h2")
+        self.key(Qt.Key_Home)
+        self.key(Qt.Key_Delete)
+        self.until(lambda: self.js(numbers) == ["1", "2", "2.1.1", "2.2"])
+        self.key(Qt.Key_Z, Qt.ControlModifier)
+        self.assertEqual(self.js(numbers), ["1", "1.1", "1.1.1", "1.2"])
+        self.key(Qt.Key_End, Qt.ControlModifier)
+        self.key(Qt.Key_Return)
+        self.assertEqual(self.js("document.querySelector('#line-count').textContent"), "16 lines")
+        self.mouse("#toolbar .insert")
+        self.mouse(".menu [aria-label='Table']")
+        self.until(lambda: self.js("document.querySelectorAll('.md-table').length") == 1)
+
+    def test_copy_partial_table_into_prose(self):
+        note = self.vault / "Data.md"
+        note.write_text(
+            "Intro\n\n| A | B | C |\n| --- | --- | --- |\n| x | y | z |\n| p | q | r |\n\nEnd"
+        )
+        self.start()
+        for col, expected in ((1, [["y"], ["q"]]), (2, [["y", "z"], ["q", "r"]])):
+            self.mouse("td[data-row='1'][data-col='1'] textarea")
+            self.mouse(f"td[data-row='2'][data-col='{col}'] textarea", Qt.ShiftModifier)
+            self.key(Qt.Key_C, Qt.ControlModifier)
+            self.mouse(".cm-line")
+            self.key(Qt.Key_End, Qt.ControlModifier)
+            self.key(Qt.Key_V, Qt.ControlModifier)
+            self.until(lambda: self.js("document.querySelectorAll('.md-table').length") == 2)
+            self.assertEqual(
+                self.js("document.querySelectorAll('.md-table')[1].grid.data.rows"), expected
+            )
+            self.key(Qt.Key_Z, Qt.ControlModifier)
+            self.until(lambda: self.js("document.querySelectorAll('.md-table').length") == 1)
+
+    def test_location_docks_dividers_and_closing_settings(self):
+        for i in range(22):
+            (self.vault / f"Folder {i:02}").mkdir()
+        self.start()
+        self.mouse(".new-note")
+        self.type("Nested")
+        self.mouse(".modal [aria-label=Location]")
+        self.visible("[role=listbox]")
+        self.assertTrue(
+            self.js("""
+            (() => {
+              const box = document.querySelector('[aria-expanded=true].dropdown').getBoundingClientRect()
+              const menu = document.querySelector('[role=listbox]').getBoundingClientRect()
+              return Math.abs(menu.left - box.left) < 1 && Math.abs(menu.width-box.width) < 1
+                && menu.top >= 0 && menu.bottom <= innerHeight
+                && (menu.top >= box.bottom || menu.bottom <= box.top)
+            })()
+        """)
+        )
+        self.key(Qt.Key_End)
+        self.key(Qt.Key_Return)
+        self.assertEqual(self.js("document.querySelector('.modal .dropdown').value"), "Folder 21")
+        self.mouse(".modal .primary")
+        self.until(lambda: (self.vault / "Folder 21/Nested.md").is_file())
+        self.mouse("[data-panel=backlinks]")
+        self.mouse(".show-settings")
+        self.mouse("[aria-label='Close settings']")
+        self.visible("[data-panel=backlinks][aria-pressed=true]")
+        self.assertFalse(self.js("!!document.querySelector('.settings-tab')"))
+        self.mouse("[aria-label='Split editor']")
+        self.visible(".split-rail")
+        for separator, distance in (
+            (".split-rail", -65),
+            ("#resize-right", -32),
+            ("#resize-left", 24),
+        ):
+            self.drag(separator, distance, 0)
+            self.assertTrue(
+                self.js("""
+                (() => {
+                  const rect = s => document.querySelector(s).getBoundingClientRect()
+                  const split = rect('.split-rail')
+                  return ['#resize-left','#resize-right'].every(s =>
+                    rect(s).top === split.top && rect(s).bottom === split.bottom)
+                    && Math.abs(rect('.pane').right - rect('.tab-group').right) < .1
+                })()
+            """),
+                separator,
+            )
+        self.visible("#toolbar[data-side=top]")
+        page_position = self.point(".page-tool")
+        self.assertTrue(
+            self.js("""
+            (() => {
+                const bar = document.querySelector('#toolbar')
+                const rect = s => document.querySelector(s).getBoundingClientRect()
+                return rect('.toolbar-grip').left === rect('#topbar').left
+                    && rect('.toolbar-grip').width < rect('.toolbar-grip').height
+                    && bar.offsetWidth === document.querySelector('#main').clientWidth
+                    && bar.offsetHeight === parseInt(getComputedStyle(bar).getPropertyValue('--top'))
+            })()
+        """)
+        )
+
+        def dock_at(x, y):
+            point = self.js(f"""
+                (() => {{
+                    const r = document.querySelector('#main').getBoundingClientRect()
+                    return [r.left + {x}, r.top + {y}]
+                }})()
+            """)
+            self.js("""
+                document.addEventListener('pointermove', () => {
+                    const guides = document.querySelector('.toolbar-docks')
+                    if (guides.hidden) return
+                    window.dockRects = Array.from(guides.children, node => {
+                        const r = node.getBoundingClientRect()
+                        return [r.left, r.top, r.width, r.height]
+                    })
+                }, {once: true})
+            """)
+            delta = QPoint(*map(round, point)) - self.point(".toolbar-grip")
+            self.drag(".toolbar-grip", delta.x(), delta.y())
+            self.assertEqual(self.point(".page-tool"), page_position)
+            self.visible("#toolbar [data-action=undo]")
+            self.visible("#toolbar [data-action=redo]")
+            self.assertTrue(
+                self.js("""
+                (() => {
+                    const bar = document.querySelector('#toolbar')
+                    const side = bar.dataset.side
+                    const r = bar.getBoundingClientRect()
+                    const target = window.dockRects[['top','left','right'].indexOf(side)]
+                    if (![r.left,r.top,r.width,r.height].every((v,i) => v === target[i])) return false
+                    if (side === 'top') return true
+                    const grip = bar.querySelector('.toolbar-grip')
+                    if (grip.offsetWidth <= grip.offsetHeight) return false
+                    const centerY = node => {
+                        const rect = node.getBoundingClientRect()
+                        return rect.top + rect.height / 2
+                    }
+                    for (const tab of document.querySelectorAll('#inspector-tabs .inspector-tab')) {
+                        if (centerY(grip) !== centerY(tab)) return false
+                    }
+                    const css = getComputedStyle(bar)
+                    return bar.offsetHeight === document.querySelector('#panes').clientHeight
+                        && bar.offsetWidth === parseInt(css.getPropertyValue('--top'))
+                        && css.borderLeftWidth === (side === 'left' ? '0px' : '1px')
+                        && css.borderRightWidth === (side === 'right' ? '0px' : '1px')
+                        && css.borderTopWidth === '0px' && css.borderBottomWidth === '0px'
+                })()
+            """)
+            )
+
+        dock_at(28, "r.height/2")
+        self.visible("#toolbar[data-side=left]")
+        self.assertTrue(self.js("document.querySelector('.toolbar-docks').hidden"))
+        prefs = self.config / "preferences.json"
+        self.until(
+            lambda: prefs.exists() and json.loads(prefs.read_text()).get("toolbarSide") == "left"
+        )
+        self.assertTrue(
+            self.js("""
+            (() => {
+                const bar = document.querySelector('#toolbar')
+                return bar.clientWidth < bar.clientHeight && bar.scrollWidth <= bar.clientWidth
+            })()
+        """)
+        )
+        dock_at("r.width - 28", "r.height/2")
+        self.visible("#toolbar[data-side=right]")
+        dock_at("r.width/2", 28)
+        self.visible("#toolbar[data-side=top]")
+        self.js("document.querySelector('.toolbar-grip').focus()")
+        self.key(Qt.Key_Right)
+        self.visible("#toolbar[data-side=right]")
+        self.key(Qt.Key_Up)
+        self.visible("#toolbar[data-side=top]")
+        self.assertTrue(
+            self.js("""
+            (() => {
+                const rect = s => document.querySelector(s).getBoundingClientRect()
+                return rect('#status').width === rect('#main').width
+                    && rect('#status').top === rect('#panes').bottom
+            })()
+        """)
+        )
+
+    def test_backlinks_and_undoable_merge_keep_original_and_relative_links(self):
+        folder = self.vault / "Projects"
+        folder.mkdir()
+        source = folder / "Source.md"
+        text = (
+            "# Source\n\n[[Target#Plan|See plan]] or [[Target]]\n"
+            "Also [Target](../Target.md)\n"
+            "`[[Target]]` and ![image](../Target.md)\n"
+            "~~~md\n[[Target]]\n~~~\n\n![Art](art.png)\n[Related](Other.md)\n"
+            "[[Other]] and [[Other#Heading|Alias]] and `[[Other]]`"
+        )
+        source.write_text(text)
+        (folder / "Other.md").write_text("A related note")
+        (self.vault / "Other.md").write_text("A different note with the same name")
+        target = self.vault / "Target.md"
+        original = "# Plan\n\nFirst item\n"
+        target.write_text(original)
+        self.start()
+        self.mouse(".tree-row[data-path='Target.md'] .tree-item")
+        self.mouse("[data-panel=backlinks]")
+        self.visible(".backlink")
+        self.assertEqual(
+            self.js("Array.from(document.querySelectorAll('.backlink-line'),x=>x.textContent)"),
+            ["L3", "L4"],
+        )
+        self.mouse(".backlink")
+        self.until(
+            lambda: self.js("document.querySelector('#caret').textContent.includes('Ln 3,')")
+        )
+        self.mouse(".tree-row[data-path='Target.md'] .tree-item")
+        self.tree_options("Projects/Source.md")
+        self.mouse("[aria-label='Merge into current note…']")
+        self.visible(".modal [aria-label='Source note']")
+        self.mouse(".modal [aria-label=Separator]")
+        self.mouse(".dropdown-option[data-value=rule]")
+        self.mouse(".modal .primary")
+        self.until(lambda: "Projects/Other.md" in target.read_text())
+        result = target.read_text()
+        self.assertIn("![Art](Projects/art.png)", result)
+        self.assertIn("\n---\n\n# Source", result)
+        self.assertIn("Also [Target](Target.md)", result)
+        self.assertIn("[[Projects/Other.md|Other]] and [[Projects/Other.md#Heading|Alias]]", result)
+        self.assertIn("`[[Other]]`", result)
+        self.assertEqual(source.read_text(), text)
+        self.key(Qt.Key_Z, Qt.ControlModifier)
+        self.until(lambda: target.read_text() == original)
+
+    def test_custom_icons_and_colors_follow_a_folder_rename(self):
+        (self.vault / "Projects").mkdir()
+        note = self.vault / "Projects/Example.md"
+        note.write_text("Example")
+        self.start()
+
+        def customize(path, symbol, color, tint=False):
+            self.tree_options(path)
+            self.mouse("[aria-label='Icon and color…']")
+            self.mouse(f".item-symbol[data-symbol={symbol}]")
+            self.mouse(f".item-color[aria-label={color}]")
+            if tint:
+                self.mouse(".name-color")
+            self.mouse(".style-dialog .primary")
+            self.visible(f".tree-row[data-path='{path}'] .i-{symbol}")
+
+        customize("Projects", "folder-heart", "Teal")
+        customize("Projects/Example.md", "leaf", "Green", tint=True)
+        self.visible(".tab .i-leaf")
+        self.assertEqual(
+            self.js("document.querySelector('.tab .label').style.color"),
+            self.js("document.querySelector('.tab .i-leaf').style.color"),
+        )
+        self.tree_options("Projects")
+        self.mouse(".menu [aria-label=Rename]")
+        self.type("Research")
+        self.key(Qt.Key_Return)
+        self.visible(".tree-row[data-path=Research] .i-folder-heart")
+        self.visible(".tree-row[data-path='Research/Example.md'] .i-leaf")
+        state = Workspace(self.vault, self.config).state_path
+        self.until(lambda: state.is_file() and "Research/Example.md" in state.read_text())
+        styles = json.loads(state.read_text())["styles"]
+        self.assertEqual(styles["Research"], {"symbol": "folder-heart", "color": "#118b99"})
+        self.assertEqual(
+            styles["Research/Example.md"], {"symbol": "leaf", "color": "#20996b", "colorName": True}
+        )
+        self.assertNotIn("Projects", styles)
+        self.assertEqual((self.vault / "Research/Example.md").read_text(), "Example")
+
+    def test_live_typing_checkboxes_split_and_search(self):
+        self.start()
+        self.assertFalse(list(self.vault.iterdir()))
+        note = self.create("Market")
+        self.type("## Saturday")
+        self.key(Qt.Key_Return)
+        self.key(Qt.Key_Return)
+        self.type("- [ ] Bread")
+        self.key(Qt.Key_Return)
+        self.type("Apples")
+        self.mouse(".task-box")
+        self.until(lambda: "- [x] Bread\n- [ ] Apples" in note.read_text())
+        self.mouse("[aria-label='Split editor']")
+        self.visible(".pane + .split-rail")
+        self.mouse(".view-mode")
+        self.visible(".mode-source")
+        self.key(Qt.Key_End, Qt.ControlModifier)
+        self.type(" #food")
+        self.until(
+            lambda: self.js("document.querySelector('.mode-live .md-tag')?.innerText === '#food'")
+        )
+        self.mouse("[aria-label='Merge split panes']")
+        self.key(Qt.Key_K, Qt.ControlModifier)
+        self.type("Apples")
+        self.until(
+            lambda: self.js('document.querySelector(".quick-list")?.innerText.includes("Apples")')
+        )
+        self.assertIn("Apples", self.js("document.querySelector('.quick-list').innerText"))
+        self.key(Qt.Key_Return)
+        self.assertIn("Ln 6,", self.js("document.querySelector('#caret').innerText"))
+        self.mouse("button[aria-label=Tags]")
+        self.visible(".tag-entry[aria-label=food]")
+        self.mouse("button[aria-label=Outline]")
+        self.mouse(".outline-entry:last-child")
+        self.assertIn("Ln 3,", self.js("document.querySelector('#caret').innerText"))
+
+    def test_type_a_quote_and_pipe_table_without_the_toolbar(self):
+        self.start()
+        note = self.create("Notes")
+        for line in ["> quote", "", "a | b", "--- | ---", "one | two", ""]:
+            if line:
+                self.type(line)
+            self.key(Qt.Key_Return)
+        self.type("after")
+        self.visible(".md-table")
+        expected = "# Notes\n\n> quote\n\na | b\n--- | ---\none | two\n\nafter"
+        self.until(lambda: expected == note.read_text())
+        self.mouse(".md-quote")
+        self.key(Qt.Key_End)
+        self.type(" extended")
+        self.mouse("td[data-col='1'] textarea")
+        self.key(Qt.Key_End)
+        self.type(" plus")
+        self.until(lambda: "two plus" in note.read_text())
+        self.assertIn("quote extended\n\n| a | b |", note.read_text())
+        self.assertTrue(note.read_text().endswith("\n\nafter"))
+
+    def drag_note(self, path, target, alt=False):
+        selector = ".tree-row[data-path=" + json.dumps(path) + "]"
+        self.visible(selector)
+        self.visible(target)
+        self.js(f"""
+            (() => {{
+              const source = document.querySelector({json.dumps(selector)})
+              const target = document.querySelector({json.dumps(target)})
+              const dataTransfer = new DataTransfer()
+              const rect = target.getBoundingClientRect()
+              const send = (node,type) => node.dispatchEvent(new DragEvent(type,
+                {{bubbles:true,cancelable:true,dataTransfer,altKey:{json.dumps(alt)},
+                 clientX:rect.left+15,clientY:rect.top+8}}))
+              send(source,'dragstart')
+              send(target,'dragover')
+              send(target,'drop')
+              send(source,'dragend')
+            }})()
+        """)
+
+    def test_move_open_note_drag_and_undo(self):
+        (self.vault / "Field work").mkdir()
+        (self.vault / "Map.md").write_text("# Map\n")
+        original = (
+            "# Today\n\n[Map](./Map#north)\n\n![Site|480](assets/photo.png)\n\n"
+            "`[Map](Map.md)`\n\n```python\nprint('[Map](Map.md)')\n```\n\n"
+        )
+        note = self.vault / "Today.md"
+        note.write_text(original)
+        self.start()
+        self.mouse(".tree-row[data-path='Today.md'] .tree-item")
+        self.mouse("[aria-label='Add to favorites']")
+        self.mouse("[aria-label='Split editor']")
+        self.mouse(".pane.active .md-h1")
+        self.key(Qt.Key_End)
+        self.type(" update")
+        self.drag_note("Today.md", ".tree-row.folder")
+        moved = self.vault / "Field work" / note.name
+        self.until(lambda: moved.exists() and not note.exists())
+        self.visible(".tree-row[data-path='Field work/Today.md'].current")
+        self.assertEqual(
+            2,
+            self.js(
+                """document.querySelectorAll('.tab[data-path="Field work/Today.md"]').length"""
+            ),
+        )
+        self.assertEqual(
+            2,
+            self.js(
+                """document.querySelectorAll('.tree-row[data-path="Field work/Today.md"]').length"""
+            ),
+        )
+        self.assertEqual(
+            original.replace("Today", "Today update")
+            .replace("(./Map#", "(../Map.md#")
+            .replace("(assets/", "(../assets/"),
+            moved.read_text(),
+        )
+        self.mouse(".toast-action")
+        self.until(lambda: note.exists() and not moved.exists())
+        self.assertEqual(original.replace("Today", "Today update"), note.read_text())
+        self.mouse(".pane.active .md-h1")
+        self.key(Qt.Key_End)
+        self.type(" two")
+        self.until(lambda: "Today update two" in note.read_text())
+
+    def test_tree_drag_to_split_pane_link_and_vault_root(self):
+        (self.vault / "Folder").mkdir()
+        item = self.vault / "Folder" / "Plan A.md"
+        item.write_text("# Plan A\n")
+        base = self.vault / "Page.md"
+        base.write_text("# Page\n\nHere\n")
+        self.start()
+        self.mouse(".tree-row[data-path='Page.md'] .tree-item")
+        self.mouse("[aria-label='Split editor']")
+        if not self.js("!!document.querySelector('.tree-row.nested')"):
+            self.mouse(".tree-row.folder .tree-item")
+        self.drag_note("Folder/Plan A.md", ".pane:first-child .cm-content")
+        self.visible(".pane:first-child.active")
+        self.visible('.tab-group:first-child .tab.selected[data-path="Folder/Plan A.md"]')
+        self.assertEqual(
+            "Plan A", self.js("document.querySelector('.pane:first-child .md-h1').innerText")
+        )
+        self.assertEqual(
+            "Page", self.js("document.querySelector('.pane:last-child .md-h1').innerText")
+        )
+        self.drag_note("Folder/Plan A.md", ".pane:last-child .cm-line:nth-child(3)", alt=True)
+        self.until(lambda: "[Plan A](Folder/Plan%20A.md)" in base.read_text())
+        self.drag_note("Folder/Plan A.md", ".vault-choice")
+        self.until(lambda: (self.vault / "Plan A.md").exists() and not item.exists())
+        self.visible('.tab-group:first-child .tab.selected[data-path="Plan A.md"]')
+
+    def test_drag_over_closed_folder_and_collision(self):
+        folder = self.vault / "Archive"
+        (folder / "May").mkdir(parents=True)
+        src = self.vault / "Daily.md"
+        dest = folder / src.name
+        dest.write_text("# Already here")
+        src.write_text("# Daily")
+        self.start()
+        self.drag_note(src.name, '.tree-row[data-path="Archive"]')
+        self.visible(".toast.error")
+        self.assertEqual(dest.read_text(), "# Already here")
+        self.assertEqual(src.read_text(), "# Daily")
+        self.js("""
+            window.transfer = new DataTransfer()
+            window.sendDrag = (node,type) => node.dispatchEvent(new DragEvent(type,
+              {bubbles:true,cancelable:true,dataTransfer:window.transfer}))
+            const src = document.querySelector('.tree-row[data-path="Daily.md"]')
+            sendDrag(src,'dragstart')
+            sendDrag(document.querySelector('.tree-row[data-path="Archive"]'),'dragover')
+        """)
+        self.visible('.tree-row[data-path="Archive/May"]')
+        self.js("""
+            const dest = document.querySelector('.tree-row[data-path="Archive/May"]')
+            sendDrag(dest,'dragover')
+            sendDrag(dest,'drop')
+            sendDrag(src,'dragend')
+        """)
+        self.until(lambda: (folder / "May" / src.name).exists() and not src.exists())
+        self.assertEqual(dest.read_text(), "# Already here")
+        self.visible('.tree-row[data-path="Archive/May/Daily.md"]')
+        self.assertFalse(self.js("!!document.querySelector('.note-target,.drag-source')"))
+
+    def test_drag_tab_to_split_preserves_history(self):
+        self.start()
+        first = self.create("One")
+        self.mouse("[aria-label='Split editor']")
+        second = self.create("Two")
+        self.type("added text")
+        self.js("""
+            (() => {
+                const tab = document.querySelector('.tab-group.active .tab.selected')
+                const target = document.querySelector('.tab-group .tab')
+                const dataTransfer = new DataTransfer()
+                const send = (node,type) => node.dispatchEvent(new DragEvent(type,
+                  {bubbles:true,cancelable:true,dataTransfer,clientX:0}))
+                send(tab,'dragstart')
+                send(target,'dragover')
+                send(target,'drop')
+                send(tab,'dragend')
+            })()
+        """)
+        self.visible('.tab-group:first-child.active .tab:first-child[data-path="Two.md"]')
+        self.assertIn("added text", second.read_text())
+        self.key(Qt.Key_Z, Qt.ControlModifier)
+        self.until(lambda: second.read_text() == "# Two\n\n")
+        self.key(Qt.Key_Z, Qt.ControlModifier | Qt.ShiftModifier)
+        self.until(lambda: "added text" in second.read_text())
+        self.assertEqual(first.read_text(), "# One\n\n")
+        self.assertEqual(2, self.js("document.querySelectorAll('.pane .cm-content').length"))
+
+    def test_slash_table_selection_editing_and_sizes(self):
+        self.start()
+        note = self.create("Grid")
+        self.type("/tab")
+        self.visible(".block-choice")
+        self.key(Qt.Key_Return)
+        self.visible(".md-table .grid-input")
+        self.type("Alpha")
+        self.mouse("td[data-row='1'][data-col='0'] textarea")
+        self.mouse("td[data-row='2'][data-col='1'] textarea", Qt.ShiftModifier)
+        self.assertEqual(4, self.js("document.querySelectorAll('.grid .selected').length"))
+        self.app.clipboard().setText("A\tB\nC\tD")
+        self.key(Qt.Key_V, Qt.ControlModifier)
+        self.key(Qt.Key_C, Qt.ControlModifier)
+        self.assertEqual(self.app.clipboard().text(), "A\tB\nC\tD")
+        self.mouse(".col-grip")
+        self.assertEqual(3, self.js("document.querySelectorAll('.grid .selected').length"))
+        self.mouse("[aria-label='Move column right']")
+        self.mouse("td[data-row='1'] .row-grip")
+        self.mouse("[aria-label='Move row down']")
+        self.drag("th .col-resize", 36, 0)
+        self.drag("td .row-resize", 0, 32)
+        self.mouse(".add-col")
+        self.mouse(".add-row")
+        self.until(
+            lambda: "paperkite-table" in note.read_text() and "| D | C |  |  |" in note.read_text()
+        )
+        text = note.read_text()
+        self.assertIn("| Column 2 | Alpha | Column 3 |  |", text)
+        self.assertIn("| B | A |  |  |", text)
+        sizes = json.loads(text.split("<!-- paperkite-table ")[1].split(" -->")[0])
+        self.assertGreater(sizes["heights"][1], 50)
+        self.assertGreater(sizes["widths"][0], sizes["widths"][1])
+        self.assertEqual(4, len(sizes["heights"]))
+        self.assertEqual(4, len(sizes["widths"]))
+        self.mouse(".view-mode")
+        self.mouse(".view-mode")
+        self.visible(".md-table")
+        self.assertEqual(
+            sizes["heights"], self.js("document.querySelector('.md-table').grid.data.heights")
+        )
+
+    def test_table_undo_redo_keeps_surrounding_markdown(self):
+        self.start()
+        note = self.create("Numbers")
+        self.mouse(".table-tool")
+        self.visible(".md-table")
+        self.type("First")
+        self.mouse(".col-grip")
+        self.mouse("[aria-label='Move column right']")
+        self.key(Qt.Key_Z, Qt.ControlModifier)
+        self.key(Qt.Key_Z, Qt.ControlModifier)
+        header = "# Numbers\n\n| Column 1 | Column 2 | Column 3 |"
+        body = "\n| --- | --- | --- |\n|  |  |  |\n|  |  |  |\n\n"
+        self.until(lambda: note.read_text() == header + body)
+        self.key(Qt.Key_Z, Qt.ControlModifier | Qt.ShiftModifier)
+        self.key(Qt.Key_Z, Qt.ControlModifier | Qt.ShiftModifier)
+        self.until(
+            lambda: note.read_text() == "# Numbers\n\n| Column 2 | First | Column 3 |" + body
+        )
+
+    def test_inline_formatting_in_selected_table_cells(self):
+        note = self.vault / "Items.md"
+        note.write_text(
+            "# Items\n\n| A | B | C |\n| --- | --- | --- |\n"
+            "| Some | Text | Here |\n| #idea | $x^2$ | [Link](Items.md) |\n\nAfter."
+        )
+        self.start()
+        self.visible(".cell-preview .katex")
+        self.visible(".cell-preview .md-link")
+        self.visible(".cell-preview .md-tag")
+        self.mouse("td[data-row='1'][data-col='0'] textarea")
+        self.key(Qt.Key_A, Qt.ControlModifier)
+        self.key(Qt.Key_B, Qt.ControlModifier)
+        self.mouse("td[data-row='1'][data-col='1'] textarea")
+        self.mouse("td[data-row='1'][data-col='2'] textarea", Qt.ShiftModifier)
+        self.visible("#toolbar .grid-actions")
+        self.mouse("button[data-action='italic']")
+        self.key(Qt.Key_Escape)
+        self.visible("#toolbar .alignment")
+        self.assertTrue(self.js("!!document.querySelector('#toolbar .insert')"))
+        self.until(lambda: "| **Some** | *Text* | *Here* |" in note.read_text())
+        self.key(Qt.Key_W, Qt.ControlModifier)
+        self.visible(".empty-editor")
+        self.mouse(".tree-row .tree-item")
+        self.visible(".cell-preview .md-strong")
+        self.assertEqual(
+            2, self.js("document.querySelectorAll('.cell-preview .md-emphasis').length")
+        )
+        self.assertTrue(note.read_text().startswith("# Items\n\n"))
+        self.assertTrue(note.read_text().endswith("\n\nAfter."))
+
+    def test_drag_grips_and_copy_rectangular_selection(self):
+        note = self.vault / "Data.md"
+        note.write_text(
+            "# Data\n\n| 1 | 2 | 3 |\n| --- | --- | --- |\n| A | B | C |\n| D | E | F |"
+        )
+        self.start()
+        self.mouse("td textarea")
+
+        def drag_between(start, end):
+            delta = self.point(end) - self.point(start)
+            self.drag(start, delta.x(), delta.y())
+
+        drag_between("th[data-col='0'] .col-grip", "th[data-col='2'] .col-grip")
+        drag_between("td[data-row='1'] .row-grip", "td[data-row='2'] .row-grip")
+        drag_between(
+            "td[data-row='1'][data-col='1'] textarea",
+            "td[data-row='2'][data-col='2'] textarea",
+        )
+        self.key(Qt.Key_C, Qt.ControlModifier)
+        self.assertEqual(self.app.clipboard().text(), "F\tD\nC\tA")
+        self.assertEqual(self.js("document.querySelector('#caret').textContent"), "B2 – C3")
+        self.until(lambda: note.read_text().endswith("| E | F | D |\n| B | C | A |"))
+        self.assertIn("| 2 | 3 | 1 |", note.read_text())
+
+    def test_rename_favorite_find_trash_and_restore(self):
+        self.start()
+        old = self.create("Plan")
+        self.type("first step")
+        self.key(Qt.Key_Return)
+        self.type("second step")
+        self.mouse("[aria-label='Add to favorites']")
+        self.key(Qt.Key_F2)
+        self.type("Roadmap")
+        self.key(Qt.Key_Return)
+        note = self.vault / "Roadmap.md"
+        self.until(lambda: note.exists() and not old.exists())
+        self.until(
+            lambda: self.js(
+                """document.querySelectorAll('.tree-row.current[data-path="Roadmap.md"]').length === 2"""
+            )
+        )
+        self.key(Qt.Key_F, Qt.ControlModifier)
+        self.type("second")
+        self.key(Qt.Key_Return)
+        self.visible(".cm-searchMatch-selected")
+        self.key(Qt.Key_Escape)
+        self.mouse("[aria-label='More actions']")
+        self.mouse(".menu [aria-label='Move to trash']")
+        self.mouse("button.destructive")
+        self.visible(".toast-action")
+        self.assertFalse(note.exists())
+        self.mouse(".toast-action")
+        self.visible('.tab.selected[data-path="Roadmap.md"]')
+        self.assertEqual(note.read_text(), "# Plan\n\nfirst step\nsecond step")
+        self.mouse(".add-tag")
+        self.type("current")
+        self.key(Qt.Key_Return)
+        self.mouse(".tag-chip")
+        self.visible(".quick-list .choice")
+        self.assertIn("Roadmap", self.js("document.querySelector('.quick-list').innerText"))
+
+    def test_smart_paste_and_block_selection_preserve_markdown(self):
+        from PyQt5.QtCore import QMimeData
+
+        note = self.vault / "Example.md"
+        note.write_text("Introduction\n\n")
+        self.start()
+        self.mouse(".cm-line")
+        self.key(Qt.Key_End, Qt.ControlModifier)
+        clipboard = self.app.clipboard()
+
+        def paste():
+            data = QMimeData()
+            data.setText("Original plain text")
+            data.setHtml(
+                "<h2>A response</h2><p>A <b>strong</b> <a href='https://example.org'>link</a></p>"
+                "<script>unsafe()</script><ul><li>First</li><li>Second</li></ul>"
+                "<table><tr><th>A</th><th>B</th></tr><tr><td>1</td><td>2</td></tr></table>"
+                "<pre><button>Copy</button><code class='language-mermaid'>flowchart LR\n"
+                "  A --&gt; B\n</code></pre><pre><code class='language-py'>print(3)</code></pre>"
+            )
+            clipboard.setMimeData(data)
+            self.key(Qt.Key_V, Qt.ControlModifier)
+
+        paste()
+        diagram = "```mermaid\nflowchart LR\n  A --> B\n```"
+        self.until(lambda: "print(3)" in note.read_text())
+        text = note.read_text()
+        self.assertIn("## A response", text)
+        self.assertIn("**strong** [link](https://example.org)", text)
+        self.assertIn("- First\n- Second", text)
+        self.assertIn("| A | B |\n| --- | --- |\n| 1 | 2 |", text)
+        self.assertIn(diagram, text)
+        self.assertNotIn("unsafe", text)
+        self.assertNotIn("Copy", text)
+        self.visible(".md-mermaid .preview-content svg")
+        self.key(Qt.Key_A, Qt.ControlModifier)
+        self.visible(".md-mermaid.document-selected")
+        self.visible(".md-code.document-code")
+        self.assertEqual(4, self.js("document.querySelectorAll('.document-cell').length"))
+        self.key(Qt.Key_C, Qt.ControlModifier)
+        self.assertEqual(clipboard.text(), text)
+        self.mouse(".md-mermaid .preview-content")
+        self.key(Qt.Key_C, Qt.ControlModifier)
+        self.assertEqual(clipboard.text(), "\n".join(diagram.split("\n")[1:-1]))
+        self.key(Qt.Key_Escape)
+        self.key(Qt.Key_Home, Qt.ControlModifier)
+        styled = QMimeData()
+        styled.setText("Bold")
+        styled.setHtml('<span style="font-weight: 700">Bold</span>')
+        clipboard.setMimeData(styled)
+        self.key(Qt.Key_V, Qt.ControlModifier)
+        self.until(lambda: note.read_text().startswith("**Bold**Introduction"))
+        self.key(Qt.Key_Z, Qt.ControlModifier)
+        self.until(lambda: note.read_text() == text)
+        self.mouse(".show-settings")
+        self.mouse(".settings-nav [aria-label=Editor]")
+        self.mouse("[aria-label='Smart paste']")
+        self.mouse("[aria-label='Close settings']")
+        self.key(Qt.Key_Home, Qt.ControlModifier)
+        paste()
+        self.until(lambda: note.read_text().startswith("Original plain textIntroduction"))
+
+    def test_selection_from_text_into_a_table_ends_on_the_target_cell(self):
+        note = self.vault / "Table.md"
+        note.write_text("Start\n\n| A | B |\n| --- | --- |\n| One | Two |\n| Three | Four |\n\nEnd")
+        self.start()
+        cell = self.point("td[data-row='1'][data-col='0']")
+        origin = self.point(".cm-line")
+        self.drag(".cm-line", cell.x() - origin.x(), cell.y() - origin.y())
+        self.until(lambda: self.js("document.querySelectorAll('.document-cell').length") == 3)
+        self.key(Qt.Key_C, Qt.ControlModifier)
+        self.assertTrue(self.app.clipboard().text().endswith("| One |  |"))
+        self.key(Qt.Key_End, Qt.ControlModifier)
+        self.key(Qt.Key_V, Qt.ControlModifier)
+        self.until(lambda: self.js("document.querySelectorAll('.md-table').length") == 2)
+        self.assertEqual(
+            self.js("document.querySelectorAll('.md-table')[1].grid.data.rows"),
+            [["A", "B"], ["One", ""]],
+        )
+        self.key(Qt.Key_Z, Qt.ControlModifier)
+        source = "td[data-row='1'][data-col='1'] textarea"
+        delta = self.point(".cm-line:last-child") - self.point(source)
+        self.drag(source, delta.x(), delta.y())
+        self.until(lambda: self.js("document.querySelectorAll('.document-cell').length") == 3)
+        self.key(Qt.Key_C, Qt.ControlModifier)
+        self.assertEqual(
+            self.app.clipboard().text(), "|  | Two |\n| --- | --- |\n| Three | Four |\n\nEnd"
+        )
+        self.mouse(".cm-line")
+        self.until(lambda: not self.js("!!document.querySelector('.document-cell')"))
+
+    def export_note(self, label, extension):
+        output = self.directory / ("Published." + extension)
+        with patch.object(QFileDialog, "getSaveFileName", return_value=(str(output), "")):
+            self.mouse(".export-tool")
+            self.mouse(f"[aria-label='Export as {label}']")
+            self.until(output.is_file, timeout=12)
+            self.until(lambda: not self.js("document.body.classList.contains('exporting')"))
+        return output
+
+    def test_tab_bar_and_inspector_button_spacing(self):
+        (self.vault / "Spacing.md").write_text("Text")
+        self.start()
+        spacing = """
+            (() => {
+              const box = node => node.getBoundingClientRect()
+              const row = (selector,buttons) => {
+                const bar = document.querySelector(selector)
+                const items = Array.from(bar.querySelectorAll(buttons),box).filter(r => r.width)
+                const bounds = box(bar)
+                const left = bounds.left + bar.clientLeft
+                const top = bounds.top + bar.clientTop
+                return items.length >= 2 && items.every((r,i) =>
+                  r.top - top === 10 && top + bar.clientHeight - r.bottom === 10 &&
+                  (!i || r.left - items[i-1].right === 10)) &&
+                  (selector === '#topbar'
+                    ? left + bar.clientWidth - items[items.length-1].right === 10
+                    : items[0].left - left === 10 && items[items.length-1].right <= left + bar.clientWidth - 10)
+              }
+              const active = document.querySelector('#inspector-tabs [aria-pressed=true]')
+              return row('#topbar','#workspace-actions button') &&
+                row('#inspector-tabs','.panel-group button, .settings-tab') &&
+                box(active).width <= box(active.querySelector('span')).width + 42
+            })()
+        """
+        self.until(lambda: self.js(spacing))
+        self.mouse(".show-settings")
+        self.visible(".settings-tab")
+        self.until(lambda: self.js(spacing))
+        self.assertTrue(self.js("""
+            (() => {
+              const pair = document.querySelector('.settings-tab')
+              const tab = pair.firstElementChild.getBoundingClientRect()
+              const close = pair.lastElementChild.getBoundingClientRect()
+              const fills = Array.from(document.querySelectorAll('.panel-group button'),
+                button => getComputedStyle(button).backgroundColor)
+              const style = getComputedStyle(pair)
+              const other = getComputedStyle(document.querySelector('#utilities .split-button'))
+              return new Set(fills).size === 3 && tab.right === close.left && tab.height === close.height &&
+                style.backgroundColor !== 'rgba(0, 0, 0, 0)' &&
+                getComputedStyle(pair.firstElementChild).backgroundColor === 'rgba(0, 0, 0, 0)' &&
+                style.borderRadius === other.borderRadius && style.padding === other.padding
+            })()
+        """))
+        divider = """
+            (() => {
+              const rule = getComputedStyle(document.querySelector('.settings-tab .icon-button'), '::before')
+              return [rule.width,rule.height]
+            })()
+        """
+        self.assertEqual(self.js(divider), ["1px", "16px"])
+        self.mouse("#toggle-right")
+        self.visible(".right-rail .panel-tabs")
+        self.assertEqual(self.js(divider), ["16px", "1px"])
+        self.assertTrue(self.js("""
+            (() => {
+              const rail = document.querySelector('#inspector-tabs')
+              const box = rail.getBoundingClientRect()
+              const tabs = Array.from(rail.querySelectorAll('.panel-group button, .settings-tab'), b => b.getBoundingClientRect())
+              return tabs.every((r,i) => r.left - box.left === 10 && box.right - r.right === 10 &&
+                r.top - (i ? tabs[i-1].bottom : box.top) === 10)
+            })()
+        """))
+
+    def test_more_actions_clears_tab_bar_and_fits_shortcuts(self):
+        (self.vault / "Menu.md").write_text("Text")
+        self.start()
+        self.mouse("[aria-label='More actions']")
+        self.visible(".note-menu [aria-label='Markdown source']")
+        self.assertTrue(self.js("""
+            (() => {
+              const menu = document.querySelector('.note-menu')
+              const box = menu.getBoundingClientRect()
+              const bar = document.querySelector('#topbar').getBoundingClientRect()
+              return box.width >= 300 && box.top >= bar.bottom + 8 &&
+                box.bottom <= innerHeight - 8 && menu.scrollHeight <= menu.clientHeight &&
+                [...menu.querySelectorAll('.label')].every(el =>
+                  el.scrollWidth <= el.clientWidth && !el.textContent.endsWith('…'))
+            })()
+        """))
+        self.js("document.querySelector('.note-menu').style.width = '180px'")
+        item = ".note-menu [aria-label='Markdown source']"
+        self.until(lambda: self.js(f"""
+            (() => {{
+              const label = document.querySelector("{item} .label")
+              return label.scrollWidth > label.clientWidth && getComputedStyle(label).textOverflow === 'ellipsis'
+            }})()
+        """))
+        QTest.mouseMove(self.window.view.focusProxy(), self.point(item))
+        self.visible("#tooltip")
+        self.assertEqual(self.js("document.querySelector('#tooltip').textContent"), "Markdown source")
+
+    def test_cleanup_note_in_page_view_is_one_undo(self):
+        note = self.vault / "Spacing.md"
+        text = "\n\nFirst\n\n\n\nSecond\n\n"
+        note.write_text(text)
+        self.start()
+        self.mouse(".page-tool")
+        self.visible(".paper-sheet")
+        self.mouse("#workspace-actions [aria-label='Remove extra blank lines']")
+        self.until(lambda: note.read_text() == "First\n\nSecond")
+        self.key(Qt.Key_Z, Qt.ControlModifier)
+        self.until(lambda: note.read_text() == text)
+
+    def test_page_reflow_and_pdf_pagination(self):
+        note = self.vault / "Pages.md"
+        text = "# Pages\n\n" + "\n".join(f"Line {i}" for i in range(1, 76))
+        note.write_text(text)
+        self.start()
+        self.mouse(".page-tool")
+        self.visible(".page-gap")
+
+        def first_break():
+            return self.js("document.querySelector('.page-gap')?.nextElementSibling?.textContent")
+
+        first = first_break()
+        self.assertRegex(first, r"^Line \d+$")
+        self.key(Qt.Key_Home, Qt.ControlModifier)
+        for _ in range(4):
+            self.key(Qt.Key_Return)
+        self.until(lambda: note.read_text() == "\n\n\n\n" + text)
+        self.assertLess(int(first_break().split()[1]), int(first.split()[1]))
+        original_pages = self.js("document.querySelectorAll('.paper-sheet').length")
+        self.assertGreaterEqual(original_pages, 2)
+        self.mouse(".show-settings")
+        self.mouse(".settings-nav [aria-label=Editor]")
+        self.mouse("[aria-label='Page zoom']")
+        self.mouse(".dropdown-option[data-value='1.25']")
+        self.until(lambda: self.js("document.querySelector('.cm-scroller').scrollWidth > 800"))
+        self.assertEqual(
+            original_pages, self.js("document.querySelectorAll('.paper-sheet').length")
+        )
+        self.assertTrue(
+            self.js("""
+            (() => {
+              const scroller = document.querySelector('.cm-scroller')
+              scroller.scrollLeft = 120
+              return scroller.scrollLeft > 0
+            })()
+        """)
+        )
+        self.mouse("[aria-label='Paper size']")
+        self.mouse(".dropdown-option[data-value=a5]")
+        self.mouse("[aria-label='Close settings']")
+        count = "document.querySelectorAll('.paper-sheet').length"
+        self.until(lambda: self.js(count) > original_pages)
+        pages = self.js(count)
+        pdf = self.export_note("PDF", "pdf").read_bytes()
+        self.assertTrue(pdf.startswith(b"%PDF-"))
+        self.assertEqual(len(re.findall(rb"/Type\s*/Page\b", pdf)), pages)
+        self.assertFalse(self.js("!!document.querySelector('.print-sheets')"))
+        self.mouse(".page-tool")
+        self.assertFalse(self.js("!!document.querySelector('.page-gap,.paper-stack')"))
+        self.assertEqual(note.read_text(), "\n\n\n\n" + text)
+
+    def test_enter_below_code_keeps_page_aligned(self):
+        # Offscreen headings differ in height from CodeMirror's line estimates.
+        # Enter on the last sheet leaves every preceding break unchanged.
+        note = self.vault / "Code.md"
+        sheet = "# Heading\n\n" * 6 + "<!-- paperkite-page-break -->\n"
+        text = sheet * 5 + "```css\n.example { color: red }\n```\n\nEnd"
+        note.write_text(text)
+        self.start()
+        self.mouse(".page-tool")
+        self.visible(".paper-sheet:nth-child(6)")
+        self.key(Qt.Key_End, Qt.ControlModifier)
+        self.visible(".page-mode .md-code-top")
+
+        def aligned():
+            return self.js("""
+                (() => {
+                  const editor = document.querySelector('.page-mode')
+                  const sheet = editor.querySelector('.paper-sheet:last-child')
+                  const code = editor.querySelector('.md-code-top')
+                  if (!sheet || !code) return false
+                  const box = sheet.getBoundingClientRect()
+                  const scale = box.width / sheet.offsetWidth
+                  const margin = parseFloat(editor.style.getPropertyValue('--paper-margin'))
+                  const gap = parseFloat(editor.style.getPropertyValue('--paper-gap'))
+                  const previous = sheet.previousElementSibling.getBoundingClientRect()
+                  return Math.abs(box.top - previous.bottom - gap*scale) < 1 &&
+                    Math.abs(code.getBoundingClientRect().top - box.top - margin*scale) < 3
+                })()
+            """)
+
+        self.until(aligned)
+        self.key(Qt.Key_Return)
+        self.until(lambda: note.read_text() == text + "\n")
+        self.assertTrue(aligned())
+
+    def test_manual_page_break_across_split_and_merge(self):
+        note = self.vault / "Manual.md"
+        note.write_text("First\n\nSecond")
+        self.start()
+        self.mouse(".page-tool")
+        self.mouse("[aria-label='Split editor']")
+        self.mouse(".show-settings")
+        self.mouse(".settings-nav [aria-label=Editor]")
+        self.mouse("[aria-label='Enter on an empty line starts a new page']")
+        self.mouse("[aria-label='Close settings']")
+        self.mouse(".page-mode .cm-line")
+        self.key(Qt.Key_Home, Qt.ControlModifier)
+        self.key(Qt.Key_Down)
+        self.key(Qt.Key_Return)
+        saved = "First\n<!-- paperkite-page-break -->\nSecond"
+        self.until(lambda: note.read_text() == saved)
+
+        def aligned(count):
+            return self.js("""
+                (() => {
+                  const editors = Array.from(document.querySelectorAll('.page-mode'))
+                  return editors.length === %d && editors.every(editor => {
+                    const sheets = editor.querySelectorAll('.paper-sheet')
+                    if (sheets.length !== 2) return false
+                    const box = node => node.getBoundingClientRect()
+                    const scale = box(sheets[0]).width / sheets[0].offsetWidth
+                    const gap = parseFloat(editor.style.getPropertyValue('--paper-gap'))
+                    return Math.abs(box(sheets[1]).top - box(sheets[0]).bottom - gap*scale) < 3
+                  })
+                })()
+            """ % count)
+
+        self.until(lambda: aligned(2))
+        self.mouse("[aria-label='Merge split panes']")
+        self.until(lambda: aligned(1))
+        pdf = self.export_note("PDF", "pdf").read_bytes()
+        self.assertEqual(len(re.findall(rb"/Type\s*/Page\b", pdf)), 2)
+        self.mouse(".page-mode .cm-line")
+        self.key(Qt.Key_End, Qt.ControlModifier)
+        self.key(Qt.Key_Home)
+        self.key(Qt.Key_Backspace)
+        self.until(lambda: note.read_text() == "First\nSecond")
+        self.key(Qt.Key_Return, Qt.ControlModifier)
+        self.until(lambda: note.read_text() == saved)
+        self.until(lambda: aligned(1))
+
+    def test_page_continuation_retains_a_single_editable_cell(self):
+        values = " ".join(f"entry{i}" for i in range(1, 551))
+        note = self.vault / "Long table.md"
+        note.write_text(f"Title\n\n| Key | Values |\n| --- | --- |\n| A | {values} |\n\nEnd")
+        self.start()
+        self.mouse(".page-tool")
+        part = "td:nth-child(2) .cell-part:nth-child(2)"
+        self.visible(part)
+        contents = self.js("""
+            Array.from(document.querySelectorAll('td:nth-child(2) .cell-part'),p=>p.textContent).join('')
+        """)
+        self.assertEqual(contents, values)
+        self.js(f"document.querySelector('{part}').scrollIntoView()")
+        self.mouse(part)
+        self.type("INSERTED")
+        self.until(lambda: "INSERTED" in note.read_text())
+        self.assertTrue(self.js("document.activeElement.matches('textarea.grid-input')"))
+        self.assertEqual(
+            note.read_text().replace("INSERTED", "").splitlines()[4], f"| A | {values} |"
+        )
+        self.key(Qt.Key_Escape)
+        self.js("document.querySelector('.add-col').click()")
+        self.visible("td:nth-child(3) .cell-part:nth-child(2)")
+        self.assertEqual(3, self.js("document.querySelectorAll('td').length"))
+        self.key(Qt.Key_Escape)
+        self.mouse(".page-tool")
+        self.assertFalse(self.js("!!document.querySelector('.cell-part,.page-continuation')"))
+
+    def test_alignment_follows_enter_home_and_backspace(self):
+        note = self.vault / "Layout.md"
+        note.write_text("Original\n\n")
+        self.start()
+        self.mouse(".cm-line")
+        self.key(Qt.Key_End, Qt.ControlModifier)
+        self.mouse(".alignment")
+        self.mouse(".menu [aria-label='Align center']")
+        self.type("First")
+        self.key(Qt.Key_Return)
+        self.type("Second")
+        self.assertEqual(2, self.js("document.querySelectorAll('.md-align-center').length"))
+        self.key(Qt.Key_Home)
+        self.key(Qt.Key_Backspace)
+        self.key(Qt.Key_Home)
+        self.key(Qt.Key_Home)
+        self.assertEqual("Ln 3, Col 1", self.js("document.querySelector('#caret').textContent"))
+        self.type("Both ")
+        self.until(
+            lambda: (
+                note.read_text() == "Original\n\n<!-- paperkite-align center -->Both FirstSecond"
+            )
+        )
+        self.key(Qt.Key_Home)
+        self.key(Qt.Key_Backspace)
+        self.until(lambda: note.read_text() == "Original\n\nBoth FirstSecond")
+
+    def test_alignment_and_portable_exports(self):
+        from PyQt5.QtGui import QImage
+
+        image = QImage(120, 60, QImage.Format_RGB32)
+        image.fill(Qt.darkCyan)
+        self.assertTrue(image.save(str(self.vault / "photo.png")))
+        text = (
+            "# Title\n\n[Reference](https://example.org)\n\n![Photo](photo.png)\n\n"
+            "```mermaid\ngraph LR\n  A --> B\n```\n\n$$x^2$$\n\n"
+            "- [x] Complete\n\n<script>unsafe()</script> [invalid](javascript:alert)\n"
+        )
+        note = self.vault / "Export.md"
+        note.write_text(text)
+        self.start()
+        self.visible(".md-mermaid svg")
+        self.mouse(".md-h1")
+        for label, value in (
+            ("Align right", "right"),
+            ("Justify", "justify"),
+            ("Align center", "center"),
+        ):
+            self.mouse(".alignment")
+            self.mouse(f".menu [aria-label='{label}']")
+            self.visible(f".md-h1.md-align-{value}")
+        saved = text.replace("# Title", "# <!-- paperkite-align center -->Title")
+        self.until(lambda: note.read_text() == saved)
+        self.assertEqual(self.export_note("Markdown", "md").read_text(), saved)
+        html = self.export_note("HTML", "html").read_text()
+        self.assertIn("md-align-center", html)
+        self.assertIn('href="https://example.org"', html)
+        self.assertIn("data:image/png;base64,", html)
+        self.assertIn("data:font/woff2;base64,", html)
+        self.assertIn('class="katex"', html)
+        self.assertIn('class="preview-block md-mermaid"', html)
+        self.assertTrue(re.search(r'<input [^>]*class="task-box"[^>]* checked', html))
+        tick = re.search(r"\.task-box:checked::after\s*\{([^}]*)\}", html)
+        self.assertIsNotNone(tick)
+        self.assertIn("var(--on-accent)", tick.group(1))
+        self.assertIn("&lt;script&gt;unsafe()", html)
+        self.assertNotIn("<script", html)
+        self.assertNotIn("javascript:alert", html)
+        self.assertNotIn("contenteditable", html)
+        self.assertEqual(note.read_text(), saved)
+        self.mouse(".alignment")
+        self.mouse(".menu [aria-label='Align left']")
+        self.until(lambda: note.read_text() == text)
+
+    def test_rich_blocks_render_offline(self):
+        sample = self.vault / "Reference.md"
+        sample.write_text(
+            "# Reference\n\n> [!TIP] Check the shape.\n\n$$\nx^2+y^2=1\n$$\n\n"
+            "```mermaid\nflowchart LR\n A[Left] --> B[Right]\n```\n\n"
+            "```python\nprint(123)\n```\n\n---\n\n> Quote\n\n1. Hello\n2. World\n"
+        )
+        self.start()
+        for selector in [
+            ".md-callout",
+            ".katex",
+            ".md-mermaid .preview-content svg",
+            ".code-lang",
+            ".syn-number",
+            ".horizontal-rule",
+            ".md-quote",
+            ".list-number",
+        ]:
+            self.visible(selector)
+        self.assertIn(
+            "Right",
+            self.js("document.querySelector('.md-mermaid .preview-content svg').textContent"),
+        )
+        self.mouse(".md-math .edit-block")
+        self.visible(".code-input")
+        self.type("a+b")
+        self.key(Qt.Key_Return, Qt.ControlModifier)
+        self.until(lambda: "$$\na+b\n$$" in sample.read_text())
+
+    def test_inline_math_and_mermaid_from_slash_and_palette(self):
+        self.start()
+        note = self.create("Inline")
+        self.type("/math")
+        self.visible(".block-choice")
+        self.key(Qt.Key_Return)
+        self.visible(".md-math.editing .block-input")
+        self.assertFalse(self.js("!!document.querySelector('.modal')"))
+        self.type("x^{")
+        self.visible(".md-math .preview-error")
+        self.type("3}")
+        self.visible(".md-math .katex")
+        self.visible(".active-block")
+        self.assertIn("Math block", self.js("document.querySelector('.active-block').innerText"))
+        self.mouse(".copy-block")
+        self.assertEqual("x^{3}", self.app.clipboard().text())
+        self.until(lambda: "$$\nx^{3}\n$$" in note.read_text())
+        self.key(Qt.Key_Escape)
+        self.assertFalse(self.js("!!document.querySelector('.block-input')"))
+        self.key(Qt.Key_P, Qt.ControlModifier | Qt.ShiftModifier)
+        self.type("Insert Mermaid diagram")
+        self.key(Qt.Key_Return)
+        self.visible(".md-mermaid.editing .block-input")
+        self.assertFalse(self.js("!!document.querySelector('.modal')"))
+        self.type("no such diagram")
+        self.visible(".md-mermaid .preview-error")
+        self.key(Qt.Key_A, Qt.ControlModifier)
+        self.type("flowchart LR")
+        self.key(Qt.Key_Return)
+        self.type("Start --> Result")
+        self.visible(".md-mermaid .preview-content svg")
+        self.until(
+            lambda: (
+                "Result"
+                in self.js("document.querySelector('.md-mermaid .preview-content').textContent")
+            )
+        )
+        self.mouse(".md-mermaid .block-done")
+        self.until(lambda: "```mermaid\nflowchart LR\nStart --> Result\n```" in note.read_text())
+        self.assertFalse(self.js("!!document.querySelector('.block-input,.modal')"))
+        self.assertIn("$$\nx^{3}\n$$", note.read_text())
+        self.mouse(".md-mermaid .edit-block")
+        self.type("graph TD")
+        self.key(Qt.Key_Return)
+        self.type("A --> B")
+        self.key(Qt.Key_Return, Qt.ControlModifier)
+        self.until(lambda: "graph TD\nA --> B" in note.read_text())
+        self.mouse(".md-mermaid .edit-block")
+        self.mouse("[aria-label='Remove block']")
+        self.until(lambda: "mermaid" not in note.read_text())
+        self.key(Qt.Key_Z, Qt.ControlModifier)
+        self.until(lambda: "graph TD\nA --> B" in note.read_text())
+
+    def test_external_edit_and_close_flush(self):
+        self.start()
+        note = self.create("Plans")
+        note.write_text("outside edit")
+        self.type("inside edit")
+        self.visible(".conflict")
+        self.assertEqual("outside edit", note.read_text())
+        self.mouse(".conflict .primary")
+        self.key(Qt.Key_Return)
+        copy = self.vault / "Plans copy.md"
+        self.until(lambda: copy.exists() and "inside edit" in copy.read_text())
+        self.mouse(".cm-content .cm-line:last-child")
+        self.key(Qt.Key_End, Qt.ControlModifier)
+        self.type(" on close")
+        self.window.close()
+        self.until(lambda: not self.window.isVisible())
+        self.assertEqual("outside edit", note.read_text())
+        self.assertIn("inside edit on close", copy.read_text())
+
+    def test_external_reload_and_missing_file_recovery(self):
+        note = self.vault / "Field.md"
+        note.write_text("# Before\n")
+        self.start()
+        note.write_text("# After\n\nNew text")
+        self.key(Qt.Key_F5)
+        self.until(lambda: self.js("document.querySelector('.md-h1')?.innerText === 'After'"))
+        note.unlink()
+        self.mouse(".cm-content .cm-line:last-child")
+        self.key(Qt.Key_End, Qt.ControlModifier)
+        self.type(" still in the editor")
+        self.visible(".conflict")
+        self.assertIn("moved or deleted", self.js("document.querySelector('.conflict').innerText"))
+        self.mouse(".conflict .primary")
+        self.key(Qt.Key_Return)
+        copy = self.vault / "Field copy.md"
+        self.until(lambda: copy.exists() and "still in the editor" in copy.read_text())
+        self.assertFalse(note.exists())
+        self.assertEqual("# After\n\nNew text still in the editor", copy.read_text())
+
+    def test_image_picker_clipboard_and_corner_resize(self):
+        from PyQt5.QtGui import QColor, QImage
+
+        image = QImage(420, 160, QImage.Format_RGB32)
+        image.fill(QColor("#667788"))
+        asset = self.directory / "Blue sky.png"
+        self.assertTrue(image.save(str(asset)))
+        self.start()
+        note = self.create("Images")
+        with patch.object(QFileDialog, "getOpenFileName", return_value=(str(asset), "")):
+            self.mouse(".image-tool")
+            self.visible(".picture img")
+        self.drag(".image-handle", -100, -40)
+        self.until(lambda: "![Blue sky|320](assets/Blue%20sky.png)" in note.read_text())
+        self.assertEqual((self.vault / "assets" / asset.name).read_bytes(), asset.read_bytes())
+        self.mouse(".cm-content .cm-line:last-child")
+        self.app.clipboard().setImage(image)
+        self.key(Qt.Key_V, Qt.ControlModifier)
+        self.until(lambda: self.js("document.querySelectorAll('.picture img').length === 2"))
+
+    def test_folder_palette_settings_vault_switch_and_restore(self):
+        other = self.directory / "Other"
+        other.mkdir()
+        (other / "Other.md").write_text("# Welcome\n\n")
+        self.start()
+        self.key(Qt.Key_N, Qt.ControlModifier | Qt.ShiftModifier)
+        self.type("Journal")
+        self.key(Qt.Key_Return)
+        self.visible(".tree-row.folder")
+        self.create("Monday")
+        note = self.vault / "Journal" / "Monday.md"
+        self.assertTrue(note.exists())
+        self.type("last change")
+        with patch.object(QFileDialog, "getExistingDirectory", return_value=str(other)):
+            self.key(Qt.Key_O, Qt.ControlModifier)
+            self.until(lambda: "Other" in self.window.windowTitle())
+        self.assertIn("last change", note.read_text())
+        self.mouse(".vault-choice")
+        self.mouse(".menu .row-button:last-child")
+        self.until(lambda: "Monday" in self.window.windowTitle())
+        self.key(Qt.Key_P, Qt.ControlModifier | Qt.ShiftModifier)
+        self.type("settings")
+        self.key(Qt.Key_Return)
+        self.visible("#inspector.settings-open .settings-panel")
+        self.mouse(".settings-nav [aria-label=Appearance]")
+        self.mouse(".setting-choice[data-value='dark']")
+        self.until(lambda: self.js("document.documentElement.dataset.theme === 'dark'"))
+        self.assertFalse(self.js("!!document.querySelector('.modal')"))
+
+    def test_shared_header_and_color_levels(self):
+        note = self.vault / "Example.md"
+        markdown = (
+            "# Example\n\n> [!TIP] A hint\n\n#fieldwork #ocean\n\n"
+            "| Topic |\n| --- |\n| #fieldwork |\n"
+        )
+        note.write_text(markdown)
+        self.start()
+        self.assertEqual("#0080ff", self.js("document.documentElement.dataset.accent"))
+        self.assertTrue(
+            self.js("""
+          (() => {
+            const rect = selector => document.querySelector(selector).getBoundingClientRect()
+            const sheet = rect('#sheet'), top = rect('#topbar')
+            const main = rect('#main'), right = rect('#inspector')
+            return sheet.top > 0 && sheet.right < innerWidth && top.left > sheet.left
+              && top.right > right.left && top.right < sheet.right
+              && top.bottom === main.top && main.top === right.top && main.right === right.left
+          })()
+        """)
+        )
+
+        def background(selector):
+            return self.js(
+                f"getComputedStyle(document.querySelector({json.dumps(selector)})).backgroundColor"
+            )
+
+        def color(selector):
+            return self.js(
+                f"getComputedStyle(document.querySelector({json.dumps(selector)})).color"
+            )
+
+        def check_brand():
+            large, small = self.js("""
+                Array.from(document.querySelectorAll('.logo path'), p => getComputedStyle(p).fill)
+            """)
+            self.assertEqual(large, color(".wordmark-kite"))
+            self.assertNotEqual(large, small)
+            return large
+
+        self.assertEqual(color(".wordmark"), "rgb(0, 0, 0)")
+        previous_brand = check_brand()
+        clear = "rgba(0, 0, 0, 0)"
+        self.assertEqual(background(".tree-row.current"), background("#main"))
+        # Utility controls are bare glyphs; only the primary action of an area is filled.
+        for selector in (".new-note", ".new-folder", ".show-settings", ".history"):
+            self.assertEqual(clear, background(selector))
+        # Search and vault are white boxes; New note/New folder and Palette/Settings are accent pairs.
+        self.assertNotEqual(clear, background(".search-button"))
+        self.assertNotEqual(clear, background(".split-button"))
+        self.assertTrue(self.js("!!document.querySelector('.panel-group [data-panel=tags]')"))
+        self.assertNotEqual(clear, background(".insert"))
+        self.assertNotEqual(background(".insert"), background(".outline-entry.active"))
+        bold = "[data-action=bold]"
+        for action in ("italic", "link", "image", "table", "quote", "highlight", "callout", "divider"):
+            self.assertEqual(clear, background(f"[data-action={action}]"))
+        # Only tools whose color describes their result get a hue of their own.
+        for action in ("link", "highlight"):
+            self.assertNotEqual(color(f"[data-action={action}]"), color(bold))
+        for action in ("italic", "image", "table", "quote", "callout", "divider"):
+            self.assertEqual(color(f"[data-action={action}]"), color(bold))
+        self.assertNotEqual(background(".md-callout"), background("#main"))
+        self.mouse("[data-panel=tags]")
+        self.visible(".tag-entry[aria-label=fieldwork]")
+        original = background(".md-tag[data-tag=fieldwork]")
+        self.assertNotEqual(original, background(".md-tag[data-tag=ocean]"))
+        for selector in (
+            ".cell-preview .md-tag",
+            ".tag-chip",
+            ".tag-entry[aria-label=fieldwork] .icon",
+        ):
+            self.assertEqual(original, background(selector))
+
+        self.mouse(".show-settings")
+        self.mouse(".settings-nav [aria-label=Appearance]")
+        for name, accent in (
+            ("Violet", "#8000ff"), ("Charcoal", "#202020"), ("Pearl", "#dfdfdf"), ("Azure", "#0080ff")
+        ):
+            self.mouse(f".accent-option[aria-label={name}]")
+            self.assertEqual(accent, self.js("document.documentElement.dataset.accent"))
+            current_brand = check_brand()
+            self.assertEqual(current_brand, background(".accent-option[aria-pressed=true]"))
+            self.assertNotEqual(previous_brand, current_brand)
+            previous_brand = current_brand
+            self.assertEqual(original, background(".md-tag[data-tag=fieldwork]"))
+            # Insert uses the contrast-adjusted accent, with a white label in light mode.
+            self.until(lambda: color(".insert") == "rgb(255, 255, 255)")
+        self.mouse(".setting-choice[data-value=dark]")
+        self.assertEqual(color(".wordmark"), "rgb(255, 255, 255)")
+        self.assertEqual(previous_brand, check_brand())
+        self.assertNotEqual(original, background(".md-tag[data-tag=fieldwork]"))
+        self.mouse("[aria-label='Split editor']")
+        self.visible(".pane + .split-rail + .pane")
+        # Qt updates innerWidth before delivering the resize event to the editor.
+        # Measure the controls after the application's resize listener has run.
+        self.js("window.addEventListener('resize', () => { window.measuredWidth = innerWidth })")
+        for width in (1400, 1050, 750):
+            self.window.resize(width, 780)
+            self.until(lambda width=width: self.js("window.measuredWidth") == width)
+            self.assertTrue(
+                self.js("""
+              ['#topbar','#toolbar','#inspector-tabs','.panel-tabs','.accent-grid']
+                .every(selector => {
+                  const node = document.querySelector(selector)
+                  return node.clientWidth > 0 && node.scrollWidth <= node.clientWidth + 1
+                })
+            """),
+                width,
+            )
+        self.assertEqual(note.read_text(), markdown)
+
+    def test_split_panes_stack_and_resize_in_narrow_browser_layout(self):
+        (self.vault / "Plan.md").write_text("# Plan\n\nA note in both panes.\n")
+        self.start()
+        self.mouse("[aria-label='Split editor']")
+        self.visible(".split-rail")
+        # The same editor can open in a browser narrower than the desktop minimum.
+        self.window.setMinimumSize(320, 400)
+        self.window.resize(390, 800)
+        self.visible(".stacked .split-rail")
+        self.assertLess(self.point(".pane:first-child").y(), self.point(".pane:last-child").y())
+        self.assertEqual(self.point(".pane:first-child").x(), self.point(".pane:last-child").x())
+        before = self.point(".split-rail").y()
+        self.drag(".split-rail", 0, -45)
+        self.assertLess(self.point(".split-rail").y(), before - 30)
+        self.window.resize(1100, 800)
+        self.visible(".split:not(.stacked) .split-rail")
+        self.assertLess(self.point(".pane:first-child").x(), self.point(".pane:last-child").x())
+        self.assertEqual(self.point(".pane:first-child").y(), self.point(".pane:last-child").y())
+        self.assertEqual(self.js("document.querySelectorAll('.pane .md-h1').length"), 2)
+
+    def test_save_dot_tracks_edits_before_line_number(self):
+        note = self.vault / "Draft.md"
+        note.write_text("Draft")
+        self.start()
+        self.visible("#status > .save-indicator + #caret")
+        self.visible(".save-dot:not(.pending)")
+        self.mouse(".cm-content")
+        dot_left = "document.querySelector('.save-dot').getBoundingClientRect().left"
+        initial = self.js(dot_left)
+        self.type("xxxxxxxxxx")
+        self.visible(".save-dot.pending")
+        self.assertEqual(self.js(dot_left), initial)
+        self.mouse(".save-indicator")
+        self.visible(".save-dot:not(.pending)")
+        self.assertEqual(self.js(dot_left), initial)
+        self.assertIn("x", note.read_text())
+
+    def test_top_bar_buttons_have_independent_preferences(self):
+        (self.vault / "Plan.md").write_text("# Plan")
+        self.start()
+        order = "#workspace-actions > .top-star + .page-tool + .export-tool + [aria-label='Split editor']"
+        self.visible(order)
+        self.mouse(".show-settings")
+        self.mouse("[aria-label='Formatting toolbar']")
+        self.visible(order)
+        prefs = self.config / "preferences.json"
+        buttons = [
+            ("Favorite button", "favoriteButton", ".top-star"),
+            ("Page view button", "pageViewButton", ".page-tool"),
+            ("Export button", "exportButton", ".export-tool"),
+        ]
+        for label, key, selector in buttons:
+            switch = f"[aria-label='{label}']"
+            self.mouse(switch)
+            self.assertFalse(self.js(f"!!document.querySelector('#workspace-actions {selector}')"))
+            for _, _, other in buttons:
+                if other != selector:
+                    self.visible("#workspace-actions " + other)
+            self.until(
+                lambda key=key: prefs.exists() and json.loads(prefs.read_text()).get(key) is False
+            )
+            self.mouse(switch)
+            self.visible(order)
+        self.mouse(".page-tool")
+        self.visible(".cm-editor.page-mode")
+        self.visible(".page-tool[aria-pressed=true]")
+        self.mouse(".page-tool")
+        self.visible(".page-tool[aria-pressed=false]")
+
+    def test_tab_bar_optional_buttons(self):
+        (self.vault / "Plan.md").write_text("# Notes\n\nan plan")
+        self.start()
+        self.visible("#navigation-actions .history")
+        for selector in (".mode-tool", ".find-tool"):
+            self.assertFalse(self.js(f"!!document.querySelector('#workspace-actions {selector}')"))
+        self.mouse(".show-settings")
+        prefs = self.config / "preferences.json"
+        saved = lambda key, value: self.until(
+            lambda: prefs.exists() and json.loads(prefs.read_text()).get(key) is value
+        )
+
+        self.mouse("[aria-label='Mode button']")
+        saved("modeButton", True)
+        self.visible("#workspace-actions .top-star + .mode-tool[aria-pressed=false] + .page-tool")
+        self.mouse(".mode-tool")
+        self.visible(".mode-tool[aria-pressed=true]")
+        self.visible(".view-mode")
+        self.assertIn("Source", self.js("document.querySelector('.view-mode').textContent"))
+        self.mouse(".mode-tool")
+        self.visible(".mode-tool[aria-pressed=false]")
+
+        self.mouse("[aria-label='Find button']")
+        saved("findButton", True)
+        self.visible("#workspace-actions .export-tool + .find-tool + [aria-label='Split editor']")
+        self.mouse(".find-tool")
+        self.visible(".cm-search.find-box")
+        self.type("an")
+        self.until(lambda: self.js("document.querySelector('.find-count').textContent") == "1 of 2")
+        self.key(Qt.Key_Return)
+        self.until(lambda: self.js("document.querySelector('.find-count').textContent") == "2 of 2")
+        self.mouse(".find-option[aria-label='Match whole word']")
+        self.until(lambda: self.js("document.querySelector('.find-count').textContent") == "1 of 1")
+        self.mouse(".find-expand")
+        self.visible(".find-replace .find-input")
+        self.type("AN")
+        self.mouse(".find-action[aria-label='Replace all']")
+        self.until(lambda: (self.vault / "Plan.md").read_text() == "# Notes\n\nAN plan")
+        self.key(Qt.Key_Escape)
+        self.assertFalse(self.js("!!document.querySelector('.cm-search')"))
+
+        theme = "document.documentElement.dataset.theme"
+        self.mouse("[aria-label='Color mode button']")
+        saved("colorModeButton", True)
+        self.visible(".color-mode-tool[data-mode=light]")
+        self.mouse(".color-mode-tool")
+        self.visible(".color-mode-tool[data-mode=dark]")
+        self.assertEqual("dark", self.js(theme))
+        saved("theme", "dark")
+        self.mouse(".color-mode-tool")
+        self.visible(".color-mode-tool[data-mode=system]")
+        self.mouse(".color-mode-tool")
+        self.visible(".color-mode-tool[data-mode=light]")
+        self.assertEqual("light", self.js(theme))
+
+        self.assertEqual(
+            self.js("Array.from(document.querySelectorAll('.settings-heading'),h=>h.textContent)").count(
+                "Tab bar buttons"
+            ),
+            1,
+        )
+        self.assertEqual("Page view", self.js(
+            "document.querySelector(\"[aria-label='Page view button'] .setting-label\").textContent"))
+
+        self.mouse("[aria-label='Back and forward buttons']")
+        saved("navigationButtons", False)
+        self.assertFalse(self.js("!!document.querySelector('#navigation-actions .history')"))
+
+        self.mouse("[aria-label='Split button']")
+        saved("splitButton", False)
+        self.assertFalse(self.js("!!document.querySelector(\"[aria-label='Split editor']\")"))
+        self.mouse("[aria-label='More actions']")
+        self.mouse(".menu [aria-label='Split editor']")
+        # While split, the button stays so the panes can be merged.
+        self.visible("[aria-label='Merge split panes']")
+        self.mouse("[aria-label='Merge split panes']")
+        self.assertFalse(self.js("!!document.querySelector(\"[aria-label='Split editor']\")"))
+
+    def test_settings_live_profile_accent_typography_and_preferences(self):
+        note = self.vault / "Page.md"
+        note.write_text("# Style\n\nA line of text.\n")
+        self.start()
+        self.mouse(".show-settings")
+        self.visible("#inspector .settings-panel")
+        self.assertFalse(self.js("!!document.querySelector('.modal')"))
+        self.assertEqual(
+            self.js(
+                "Array.from(document.querySelectorAll('.settings-nav button'),b=>b.textContent)"
+            ),
+            ["General", "Appearance", "Editor", "Files"],
+        )
+        self.assertFalse(self.js("!!document.querySelector('[aria-label=\"Compact file tree\"]')"))
+        self.mouse(".settings-nav [aria-label=Appearance]")
+        self.mouse(".accent-option[aria-label='Orange']")
+        self.assertEqual("#ff8000", self.js("document.documentElement.dataset.accent"))
+        opposite = "document.querySelector('[aria-label=\"Opposite hex code\"]').value"
+        small = "getComputedStyle(document.querySelector('.logo path:last-child')).fill"
+        self.assertEqual(self.js(opposite), "#0080FF")
+        self.mouse("[aria-label='Opposite hex code']")
+        self.key(Qt.Key_A, Qt.ControlModifier)
+        self.type("FA256B")
+        self.assertEqual(self.js(small), "rgb(250, 37, 107)")
+        self.mouse(".reset-opposite")
+        self.assertEqual(self.js(small), "rgb(0, 128, 255)")
+        self.assertEqual(self.js(opposite), "#0080FF")
+        # The workspace frame stays a neutral gray with only a hint of the accent.
+        self.assertEqual(
+            "#f0edea",
+            self.js(
+                "getComputedStyle(document.documentElement).getPropertyValue('--backdrop').trim()"
+            ),
+        )
+        self.assertEqual(
+            "rgb(255, 255, 255)",
+            self.js("getComputedStyle(document.querySelector('#main')).backgroundColor"),
+        )
+        self.mouse(".settings-nav [aria-label=Editor]")
+        self.mouse("[aria-label='Editor font']")
+        self.assertGreater(self.js("document.querySelectorAll('.dropdown-option').length"), 6)
+        self.mouse(".dropdown-option[data-value=serif]")
+        self.assertEqual("serif", self.js("document.documentElement.dataset.font"))
+        self.assertIn("Georgia", self.js("getComputedStyle(document.querySelector('.wordmark')).fontFamily"))
+        self.assertTrue(self.js("""
+            (() => {
+              const word = document.querySelector('.wordmark')
+              const style = getComputedStyle(word)
+              const ctx = document.createElement('canvas').getContext('2d')
+              ctx.font = style.fontWeight + ' ' + style.fontSize + ' ' + style.fontFamily
+              const p = ctx.measureText('P')
+              const logo = document.querySelector('.logo')
+              const height = logo.getScreenCTM().d * logo.viewBox.baseVal.height
+              return Math.abs(p.actualBoundingBoxAscent + p.actualBoundingBoxDescent - height) <= 1
+                && word.getBoundingClientRect().right < document.querySelector('#toggle-left').getBoundingClientRect().left
+            })()
+        """))
+        self.js("""
+            (() => {
+              const input = document.querySelector('.font-size')
+              input.value=19
+              input.dispatchEvent(new Event('input'))
+            })()
+        """)
+        self.assertEqual(
+            "19px", self.js("getComputedStyle(document.querySelector('.cm-editor')).fontSize")
+        )
+        self.mouse(".settings-nav [aria-label=Appearance]")
+        self.mouse("[aria-label='Accent hex code']")
+        self.key(Qt.Key_A, Qt.ControlModifier)
+        self.type("103250")
+        self.assertEqual("#103250", self.js("document.documentElement.dataset.accent"))
+        self.assertFalse(self.js("!!document.querySelector('[aria-label=\"Page hex code\"]')"))
+        self.mouse(".settings-nav [aria-label=General]")
+        self.mouse("[aria-label='Formatting toolbar']")
+        self.assertTrue(self.js("document.querySelector('#toolbar').hidden"))
+        self.mouse("[aria-label='Status bar']")
+        self.assertTrue(self.js("document.querySelector('#status').hidden"))
+        self.mouse(".account")
+        self.type("Taylor Morgan")
+        self.assertEqual("TM", self.js("document.querySelector('.avatar').textContent"))
+        prefs = self.config / "preferences.json"
+        self.until(lambda: prefs.is_file() and "Taylor Morgan" in prefs.read_text())
+        data = json.loads(prefs.read_text())
+        self.assertEqual(data["accentColor"], "#103250")
+        self.assertNotIn("paperColor", data)
+        self.assertEqual(data["font"], "serif")
+        self.assertEqual(data["size"], 19)
+        self.assertFalse(data["toolbar"])
+        self.assertFalse(data["statusBar"])
+        self.mouse(".restore-settings")
+        self.assertEqual("#0080ff", self.js("document.documentElement.dataset.accent"))
+        self.visible("#toolbar")
+        self.visible("#status")
+        self.assertEqual(
+            "Taylor Morgan", self.js("document.querySelector('.profile-name').textContent")
+        )
+        self.assertEqual(note.read_text(), "# Style\n\nA line of text.\n")
+
+    def test_rail_and_settings_when_window_is_narrow(self):
+        self.start()
+        self.mouse("[aria-label='Hide sidebar']")
+        self.visible("#workspace.rail .new-note")
+        self.assertEqual(0, self.js("document.querySelector('#navigation').offsetWidth"))
+        self.assertLessEqual(self.js("document.querySelector('#sidebar').offsetWidth"), 60)
+        self.assertTrue(
+            self.js("""
+          ['.new-note','.new-folder','.search-button','#utilities button','.show-settings','.account']
+            .every(s => {const r=document.querySelector(s).getBoundingClientRect()
+              return r.width>=30 && r.x>=0 && r.right<=60})
+        """)
+        )
+        self.mouse(".search-button")
+        self.visible(".quick-input")
+        self.key(Qt.Key_Escape)
+        self.create("Rail")
+        self.mouse("[aria-label='Show sidebar']")
+        self.visible(".tree-row.current")
+        self.mouse("[aria-label='Hide note sidebar']")
+        self.key(Qt.Key_Comma, Qt.ControlModifier)
+        self.mouse(".settings-nav [aria-label=Appearance]")
+        self.visible("#inspector.settings-open .accent-grid")
+        self.window.resize(750, 580)
+        self.visible("#workspace.rail #inspector .settings-panel")
+        self.assertTrue(self.js("""
+            (() => {
+              const boxes = Array.from(document.querySelectorAll('.accent-option'),
+                item => item.getBoundingClientRect())
+              return boxes.length === 12 && boxes.slice(0,6).every((box,i) =>
+                box.top === boxes[0].top && box.left === boxes[i+6].left && box.bottom < boxes[i+6].top)
+            })()
+        """))
+        self.mouse(".accent-option[aria-label='Violet']")
+        self.assertEqual("#8000ff", self.js("document.documentElement.dataset.accent"))
+        self.mouse("[data-panel='outline']")
+        self.visible(".outline-entry")
+        self.mouse("[data-panel='tags']")
+        self.visible(".all-tags")
+        self.mouse("[aria-label='Hide note sidebar']")
+        self.mouse(".show-settings")
+        self.visible("#inspector.settings-open .settings-panel")
+
+    def test_source_settings_and_split_stay_in_sync(self):
+        note = self.vault / "Live.md"
+        note.write_text("# Hello\n\n$$x$$\n\n")
+        self.start()
+        self.mouse("[aria-label='Split editor']")
+        self.mouse(".view-mode")
+        self.visible(".mode-source .cm-lineNumbers")
+        self.mouse(".show-settings")
+        self.mouse(".settings-nav [aria-label=Editor]")
+        self.js("document.querySelector('[aria-label=\"Source line numbers\"]').click()")
+        self.assertFalse(self.js("!!document.querySelector('.cm-lineNumbers')"))
+        self.mouse(".md-math .edit-block")
+        self.type("a^2")
+        self.visible(".md-math.editing .katex")
+        self.assertIn(
+            "$$a^2$$", self.js("document.querySelector('.mode-source .cm-content').innerText")
+        )
+        self.mouse(".settings-nav [aria-label=Appearance]")
+        self.mouse(".accent-option[aria-label='Cyan']")
+        self.assertEqual("a^2", self.js("document.querySelector('.md-math .block-input').value"))
+        self.mouse(".md-math .block-done")
+        self.until(lambda: "$$a^2$$" in note.read_text())
+        self.mouse("[data-panel='outline']")
+        self.mouse(".show-settings")
+        self.mouse(".settings-nav [aria-label=Editor]")
+        self.js("document.querySelector('[aria-label=\"Source line numbers\"]').click()")
+        self.visible(".mode-source .cm-lineNumbers")
+        self.assertFalse(self.js("!!document.querySelector('.modal')"))
+
+    def test_setting_search_scope_and_mode_specific_editor_colors(self):
+        original = self.vault / "Draft.md"
+        original.write_text("# My draft\n\nThis #project")
+        other = self.directory / "Other"
+        other.mkdir()
+        (other / "Other.md").write_text("# Other")
+        self.start()
+        self.mouse(".show-settings")
+        self.mouse(".settings-query")
+        self.type("drc")
+        self.visible(".file-format:not([hidden])")
+        self.assertTrue(
+            self.js(
+                "document.querySelector('.file-format:not([hidden])').innerText.includes('.drc')"
+            )
+        )
+        self.assertEqual(
+            1, self.js("document.querySelectorAll('.file-format:not([hidden])').length")
+        )
+        self.key(Qt.Key_Escape)
+        self.visible(".settings-nav [aria-label=General][aria-pressed=true]")
+        self.type("current line")
+        self.mouse("[aria-label='Highlight current line']")
+        self.visible(".cm-activeLine")
+        self.mouse(".settings-nav [aria-label=Appearance]")
+        self.mouse(".editor-option[aria-label=Linen]")
+        editor = "getComputedStyle(document.querySelector('#panes')).backgroundColor"
+        self.assertEqual("rgb(252, 247, 238)", self.js(editor))
+        self.mouse(".setting-choice[data-value=dark]")
+        self.mouse(".editor-option[aria-label=Midnight]")
+        self.assertEqual("rgb(20, 32, 51)", self.js(editor))
+        self.mouse(".setting-choice[data-value=light]")
+        self.assertEqual("rgb(252, 247, 238)", self.js(editor))
+        self.mouse("[aria-label='This vault']")
+        self.mouse(".settings-nav [aria-label=Editor]")
+        self.mouse("[aria-label='Increase font size (px)']")
+        self.mouse("[aria-label='Decrease line height']")
+        self.mouse("[aria-label='Code font']")
+        self.mouse(".dropdown-option[data-value=courier]")
+        self.assertIn("Courier", self.js("getComputedStyle(document.querySelector('.wordmark-kite')).fontFamily"))
+        self.mouse("[aria-label='Show line numbers']")
+        self.visible(".mode-live .cm-lineNumbers")
+        self.mouse("[aria-label='Close settings']")
+        noteSize = "getComputedStyle(document.querySelector('.cm-editor')).fontSize"
+        self.assertEqual(self.js(noteSize), "17px")
+        with patch.object(QFileDialog, "getExistingDirectory", return_value=str(other)):
+            self.key(Qt.Key_O, Qt.ControlModifier)
+            self.until(lambda: "Other" in self.window.windowTitle())
+        self.assertEqual(self.js(noteSize), "16px")
+        self.assertEqual(self.js(editor), "rgb(252, 247, 238)")
+        self.assertFalse(self.js("!!document.querySelector('.cm-lineNumbers')"))
+        self.mouse(".vault-choice")
+        self.mouse(".menu .row-button:last-child")
+        self.until(lambda: "Draft" in self.window.windowTitle())
+        self.assertEqual(self.js(noteSize), "17px")
+        self.visible(".mode-live .cm-lineNumbers")
+        self.assertEqual(
+            self.js("document.documentElement.style.getPropertyValue('--leading')"), "1.65"
+        )
+        self.assertIn(
+            "Courier", self.js("document.documentElement.style.getPropertyValue('--code-font')")
+        )
+        self.mouse(".show-settings")
+        self.visible("[aria-label='This vault'][aria-pressed=true]")
+        self.mouse(".restore-settings")
+        self.assertEqual(self.js(noteSize), "16px")
+        self.assertEqual(original.read_text(), "# My draft\n\nThis #project")
+
+    def test_source_files_use_highlighting_and_plain_text_editing(self):
+        samples = {
+            "py": ('#comment\nclass Sample:\n    def gain(self):\n        return "value"', "class"),
+            "tck": ('proc sample {x} {\n  puts "text"\n}', "proc"),
+            "il": ("; comment\nprocedure(test() 1)", "procedure"),
+            "sp": ("* SPICE\n.subckt inv a b\nM1 a b gnd gnd nmos l=180n\n.ends", ".subckt"),
+            "tran": (".tran 1n 10u", ".tran"),
+            "tb": (".include inc.sp\nV1 a 0 dc 1.2", ".include"),
+            "cdl": (".subckt buffer a b\n.ends", ".subckt"),
+            "scs": ("simulator lang=spectre\ntran1 tran stop=1n", "simulator"),
+            "va": ("module amp(in,out);\n  analog V(out) <+ V(in);\nendmodule", "analog"),
+            "drc": ("LAYER metal 21\nINTERNAL metal < 0.16", "LAYER"),
+            "lef": ("LAYER metal\n WIDTH 1.2 ;\nEND metal", "LAYER"),
+        }
+        (self.vault / "Draft.md").write_text("# My draft")
+        for suffix, (source, _) in samples.items():
+            (self.vault / ("sample." + suffix)).write_text(source)
+        self.start()
+        for suffix, (source, keyword) in samples.items():
+            with self.subTest(suffix=suffix):
+                self.mouse(f".tree-row[data-path='sample.{suffix}'] .tree-item")
+                self.visible(".code-file .cm-lineNumbers")
+                self.until(
+                    lambda keyword=keyword: (
+                        self.js(
+                            "Array.from(document.querySelectorAll('.code-file .syn-keyword'),n=>n.textContent)"
+                        ).count(keyword)
+                        > 0
+                    )
+                )
+                self.assertTrue(self.js("document.querySelector('#toolbar').hidden"))
+                self.assertFalse(
+                    self.js(
+                        "!!document.querySelector('.page-tool,.export-tool,.view-mode,.md-tag,.md-h1')"
+                    )
+                )
+                self.assertEqual((self.vault / ("sample." + suffix)).read_text(), source)
+        self.mouse(".tree-row[data-path='sample.py'] .tree-item")
+        self.mouse(".outline-entry[aria-label=gain]")
+        self.key(Qt.Key_M, Qt.ControlModifier | Qt.ShiftModifier)
+        self.visible(".code-file .cm-lineNumbers")
+        self.key(Qt.Key_End, Qt.ControlModifier)
+        self.key(Qt.Key_Return)
+        self.key(Qt.Key_Home)
+        self.key(Qt.Key_Home)
+        self.type("#example")
+        self.mouse("[aria-label='Split editor']")
+        self.assertEqual(2, self.js("document.querySelectorAll('.code-file').length"))
+        self.mouse(".pane:last-child .cm-content")
+        self.key(Qt.Key_End, Qt.ControlModifier)
+        self.type(" 42")
+        self.key(Qt.Key_S, Qt.ControlModifier)
+        self.until(lambda: (self.vault / "sample.py").read_text().endswith("#example 42"))
+        self.assertTrue(
+            self.js(
+                "document.querySelector('.pane:first-child .cm-content').innerText.includes('#example 42')"
+            )
+        )
+        self.mouse(".tree-row[data-path='Draft.md'] .tree-item")
+        self.visible(".mode-live .md-h1")
+        self.visible("#toolbar .insert")
+        self.mouse(".pane:first-child .cm-content")
+        self.key(Qt.Key_P, Qt.ControlModifier | Qt.ShiftModifier)
+        self.type("numbered list")
+        self.visible(".quick-list .no-results")
+        self.key(Qt.Key_Escape)
+
+    def test_gds_read_only_controls_layers_and_split(self):
+        raw = (Path(__file__).parent / "samples/layout.gds.in").read_bytes()
+        chip = self.vault / "chip.gds"
+        chip.write_bytes(raw)
+        (self.vault / "bad.gds").write_bytes(b"invalid")
+        (self.vault / "Note.md").write_text("# A note")
+        self.start()
+        self.mouse(".tree-row[data-path='chip.gds'] .tree-item")
+        self.visible(".layout-canvas")
+        self.assertFalse(
+            self.js(
+                "!!document.querySelector('.cm-content,.save-indicator,.view-mode,.export-tool')"
+            )
+        )
+        self.assertEqual(
+            "2 µm × 800 nm", self.js("document.querySelector('.layout-info').innerText")
+        )
+        self.assertEqual(4, self.js("document.querySelectorAll('.layer-row').length"))
+        self.mouse("[aria-label='Layer 1/0']")
+        self.visible("[aria-label='Layer 1/0'][aria-pressed=false]")
+        self.mouse("[aria-label='Zoom in']")
+        self.assertEqual("133%", self.js("document.querySelector('.layout-zoom').innerText"))
+        self.drag(".layout-canvas", 30, 40)
+        self.mouse("[aria-label='Fit layout']")
+        self.mouse(".layout-cell")
+        self.mouse(".dropdown-option[data-value=CORE]")
+        self.assertEqual(2, self.js("document.querySelectorAll('.layer-row').length"))
+        self.mouse(".all-layers")
+        self.visible(".layer-row[aria-pressed=true]")
+        self.mouse("[aria-label='Split editor']")
+        self.assertEqual(2, self.js("document.querySelectorAll('.layout-canvas').length"))
+        self.mouse(".tree-row[data-path='Note.md'] .tree-item")
+        self.visible(".mode-live .md-h1")
+        self.mouse(".layout-canvas")
+        self.visible(".layout-legend")
+        self.key(Qt.Key_S, Qt.ControlModifier)
+        self.key(Qt.Key_M, Qt.ControlModifier | Qt.ShiftModifier)
+        self.mouse(".tree-row[data-path='bad.gds'] .tree-item")
+        self.visible(".layout-empty")
+        self.assertEqual(chip.read_bytes(), raw)
+        self.assertEqual((self.vault / "bad.gds").read_bytes(), b"invalid")
+
+
+if __name__ == "__main__":
+    unittest.main()
