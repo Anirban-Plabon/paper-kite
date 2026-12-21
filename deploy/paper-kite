@@ -1,0 +1,33 @@
+#!/bin/sh
+# Paper Kite launcher for every user of a shared install.
+#   paper-kite            open the notes in the current folder
+#   paper-kite ~/Notes    open another folder
+#   paper-kite note.md    open one note without a vault
+# It finds the app next to itself, so moving the shared folder needs no edits here.
+# Each user's name, settings and window layout come from their own account and home
+# folder; nothing is written into the shared folder.
+set -eu
+self=$(readlink -f -- "$0")
+app=$(dirname -- "$self")/app
+python=${PAPERKITE_PYTHON:-python3.12}
+
+case " $* " in
+    *" --browser "* | *" --no-open "* | *" --desktop "* | *" --version "* | *" -h "* | *" --help "*) ;;
+    *)
+        if [ -z "${DISPLAY:-}${WAYLAND_DISPLAY:-}" ]; then
+            echo "paper-kite: no display. Run it from the desktop session, or connect with ssh -X." >&2
+            exit 1
+        fi
+        set -- --desktop "$@"
+        ;;
+esac
+
+# -E: ignore PYTHONPATH and other PYTHON* settings; -B: write no bytecode.
+# No -s: on RHEL it also hides /usr/local/lib64/python3.12/site-packages, where a
+# root pip install of PyQt5 lives.
+exec "$python" -EB -c '
+import sys
+sys.path.insert(0, sys.argv.pop(1))
+from paperkite.__main__ import main
+raise SystemExit(main())
+' "$app" "$@"

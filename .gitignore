@@ -10,3 +10,6 @@ dist/*
 .pytest_cache/
 .ruff_cache/
 .paperkite-trash/
+.systeminfo.md
+rhel-sim/ship/
+rhel-sim/*.tar.gz
