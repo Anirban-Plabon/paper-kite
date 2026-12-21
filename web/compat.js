@@ -1,4 +1,15 @@
 // Qt 5.15.2 ships Chromium 83. Limit these shims to the embedded editor document.
+
+// Chromium 83 ignores gap in flex boxes (it came in Chromium 84). Mark the page so the
+// stylesheets can space those rows with margins instead.
+{
+  const probe = document.createElement('div')
+  probe.style.cssText = 'display:flex;flex-direction:column;row-gap:1px;position:absolute;visibility:hidden'
+  probe.append(document.createElement('div'), document.createElement('div'))
+  document.documentElement.append(probe)
+  if (probe.scrollHeight !== 1) document.documentElement.classList.add('no-flex-gap')
+  probe.remove()
+}
 if (!Element.prototype.replaceChildren) Element.prototype.replaceChildren = function(...nodes) {
   this.textContent = ''
   this.append(...nodes)

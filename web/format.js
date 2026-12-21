@@ -23,6 +23,7 @@ export const blocks = [
   ['math','sigma','Math block','LaTeX equation'],
   ['mermaid','workflow','Mermaid diagram','Flowcharts and diagrams'],
   ['link','link','Link','URL or note link'],
+  ['filelink','external-link','Link to outside file','A note outside this vault'],
   ['h4','heading-4','Heading 4','Subheading'],
   ['h5','heading-5','Heading 5','Subheading'],
   ['h6','heading-6','Heading 6','Subheading'],
@@ -175,6 +176,26 @@ export async function chooseImage(view, file) {
   return '![' + result.alt + '](' + result.url + ')'
 }
 
+// Link to any file on this computer with a relative path, inside or outside the vault.
+async function fileLink(view, from, to) {
+  const note = view.state.facet(context).path()
+  const place = result => {
+    if (!result || !view.dom.isConnected) return
+    const label = view.state.sliceDoc(from,to) || result.label.replace(/[\[\]]/g,'\\$&')
+    const text = '[' + label + '](' + result.url + ')'
+    insert(view,from,to,text,from+text.length)
+  }
+  if (!inBrowser()) return place(await request('choose_link',{note}))
+  const path = field('/home/you/Notes/Plan.md')
+  formDialog('Link to outside file',[
+    el('label','form-label','File path',path),
+    el('p','dialog-message','Enter the full path of a note on the computer running Paper Kite. The link is saved as a relative path.'),
+  ],'Insert link',async () => {
+    if (!path.value.trim()) throw Error('Enter a file path.')
+    place(await request('link_path',{note,target:path.value.trim()}))
+  })
+}
+
 async function image(view, file) {
   const text = await chooseImage(view,file)
   if (text) addBlock(view,text)
@@ -235,6 +256,8 @@ export function format(view, id) {
       } else insert(view,from,to,str,from+str.length)
     })
     if (text.value) url.focus()
+  } else if (id === 'filelink') {
+    fileLink(view,from,to).catch(showError)
   } else if (id === 'table') {
     const pos = addBlock(view,DEFAULT_TABLE)
     requestAnimationFrame(() => {

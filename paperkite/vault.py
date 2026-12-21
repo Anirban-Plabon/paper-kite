@@ -54,6 +54,7 @@ VAULT_METHODS = {
     "search",
     "image",
     "paste_image",
+    "create_single",
 }
 
 
@@ -71,14 +72,102 @@ class Missing(Conflict):
     code = "missing"
 
 
+class Locked(VaultError):
+    """The file or its folder refuses writes. Paper Kite never forces them."""
+
+    code = "locked"
+
+
+class Denied(VaultError):
+    code = "denied"
+
+
+class Ungranted(VaultError):
+    """An outside file that the person has not allowed in this session."""
+
+    code = "grant"
+
+
+def explain(error: Exception) -> tuple[str, str]:
+    """Return the (code, message) pair a front end shows for an expected error."""
+    if isinstance(error, PermissionError):
+        name = Path(error.filename).name if error.filename else ""
+        return "denied", f"Permission denied: “{name}”." if name else "Permission denied."
+    return getattr(error, "code", "io"), str(error)
+
+
+# Other editors leave these next to a file they have open.
+EDITOR_LOCKS = (
+    ("vim", lambda name: f".{name}.swp"),
+    ("LibreOffice", lambda name: f".~lock.{name}#"),
+    ("Emacs", lambda name: f".#{name}"),
+)
+FS_IOC_GETFLAGS = 0x80086601
+FS_IMMUTABLE_FL = 0x10
+FS_APPEND_FL = 0x20
+
+
+def _flags(path: Path) -> int:
+    """Linux inode flags, or 0 where they cannot be read."""
+    try:
+        import array
+        import fcntl
+
+        buffer = array.array("l", [0])
+        descriptor = os.open(path, os.O_RDONLY | os.O_NONBLOCK)
+        try:
+            fcntl.ioctl(descriptor, FS_IOC_GETFLAGS, buffer, True)
+        finally:
+            os.close(descriptor)
+        return buffer[0]
+    except (ImportError, OSError):
+        return 0
+
+
+def readable(path: Path, folder: bool = False) -> bool:
+    return os.access(path, os.R_OK | (os.X_OK if folder else 0))
+
+
+def folder_writable(folder: Path) -> bool:
+    # Saving writes a temporary file next to the note and renames it.
+    return os.access(folder, os.W_OK | os.X_OK)
+
+
+def lock_reason(
+    path: Path, hidden: set[str] | None = None, folder_ok: bool | None = None
+) -> str | None:
+    """Why this existing file must not be written, or None when it can be.
+
+    The caller may pass the folder's hidden names and writability, read once for many files.
+    """
+    for editor, lock in EDITOR_LOCKS:
+        name = lock(path.name)
+        if name in hidden if hidden is not None else os.path.lexists(path.with_name(name)):
+            return f"Open in {editor} ({name})"
+    if not os.access(path, os.W_OK):
+        flags = _flags(path)
+        if flags & FS_IMMUTABLE_FL:
+            return "Immutable file"
+        if flags & FS_APPEND_FL:
+            return "Append-only file"
+        return "Read-only file"
+    if not (folder_writable(path.parent) if folder_ok is None else folder_ok):
+        return "Folder is read-only"
+    return None
+
+
 def _digest(raw: bytes) -> str:
     return hashlib.sha256(raw).hexdigest()
 
 
 def _read(path: Path, limit: int) -> bytes:
     if not path.is_file():
-        raise Missing(f"Could not find “{path.name}” in this vault.")
-    with path.open("rb") as stream:
+        raise Missing(f"Could not find “{path.name}”.")
+    try:
+        stream = path.open("rb")
+    except PermissionError as error:
+        raise Denied(f"Permission denied: “{path.name}”.") from error
+    with stream:
         raw = stream.read(limit + 1)
     if len(raw) > limit:
         raise VaultError(f"“{path.name}” exceeds the {limit // (1024 * 1024)} MB size limit.")
@@ -124,7 +213,10 @@ def _create_file(path: Path, raw: bytes) -> None:
 
 def atomic_write(path: Path, raw: bytes, *, expected: str | None = None) -> None:
     """Replace only after a complete write and (for a note) a final revision check."""
-    handle, temp = tempfile.mkstemp(dir=path.parent, prefix=".paperkite-", suffix=".tmp")
+    try:
+        handle, temp = tempfile.mkstemp(dir=path.parent, prefix=".paperkite-", suffix=".tmp")
+    except PermissionError as error:
+        raise Locked(f"“{path.name}” is locked: Folder is read-only.") from error
     try:
         with os.fdopen(handle, "wb") as stream:
             stream.write(raw)
@@ -137,7 +229,11 @@ def atomic_write(path: Path, raw: bytes, *, expected: str | None = None) -> None
                 raise Missing("The original file was moved or deleted.")
             if path.is_symlink() or _digest(_read(path, MAX_NOTE)) != expected:
                 raise Conflict("The original note changed while saving.")
-        os.replace(temp, path)
+        try:
+            os.replace(temp, path)
+        except PermissionError as error:
+            # SELinux and some network file systems refuse only at this point.
+            raise Locked(f"“{path.name}” is locked: Permission denied.") from error
     finally:
         Path(temp).unlink(missing_ok=True)
 
@@ -245,15 +341,43 @@ def _natural(path: Path):
     ]
 
 
-class Vault:
-    """A vault exposes relative POSIX names to the web view, never raw filesystem access."""
+def is_outside(path: str) -> bool:
+    """Vault names are relative. An absolute name is a file outside the vault."""
+    return isinstance(path, str) and bool(re.match(r"^(?:/|[A-Za-z]:/)", path))
 
-    def __init__(self, root: Path):
+
+def _no_outside(path: str, write: bool) -> Path:
+    raise Ungranted("Allow this file before opening it.")
+
+
+class Vault:
+    """A vault exposes relative POSIX names to the web view, never raw filesystem access.
+
+    With only set, the vault is a single note: its folder is the root, but the note is the
+    only file listed, read or written. Images next to it still display.
+    """
+
+    def __init__(self, root: Path, only: Path | None = None):
         self.root = root.expanduser().resolve(strict=True)
         if not self.root.is_dir():
             raise VaultError("Select an existing directory.")
+        if not readable(self.root, folder=True):
+            raise Denied(f"Permission denied: {self.root}")
+        self.only = self.root / only.name if only is not None else None
+        # Set by the workspace: checks a grant and returns the outside file.
+        self.outside = _no_outside
         self._trash: dict[str, tuple[Path, Path]] = {}
         self._index: dict[str, tuple[int, int, NoteIndex]] = {}
+
+    @property
+    def read_only(self) -> str | None:
+        if self.only is not None:
+            return None
+        return None if folder_writable(self.root) else "This vault folder is read-only."
+
+    def _single(self):
+        if self.only is not None:
+            raise VaultError("Open the folder as a vault to manage its files.")
 
     def _resolve(self, relative: str, *, supported=False, note=False, root_ok=False) -> Path:
         if root_ok and relative == "":
@@ -273,18 +397,48 @@ class Vault:
             raise VaultError("Select a supported file.")
         if note and current.suffix.lower() not in NOTE_TYPES:
             raise VaultError("Select a Markdown file.")
+        if self.only is not None and (supported or note) and current != self.only:
+            raise VaultError("Only this note is open. Open its folder as a vault to see others.")
         return current
+
+    def _file(self, path: str, write=False, note=False) -> Path:
+        """A vault file by relative name, or a granted outside file by absolute name."""
+        if is_outside(path):
+            file = self.outside(path, write)
+            if note and file.suffix.lower() not in NOTE_TYPES:
+                raise VaultError("Select a Markdown file.")
+            return file
+        return self._resolve(path, supported=True, note=note)
+
+    def _name(self, file: Path) -> str:
+        """The name the editor uses: relative inside the vault, absolute outside it."""
+        try:
+            if self.only is None or file == self.only:
+                return file.relative_to(self.root).as_posix()
+        except ValueError:
+            pass
+        return file.as_posix()
 
     def _relative(self, path: Path) -> str:
         return path.relative_to(self.root).as_posix()
 
     def _folder(self, path: str) -> Path:
+        self._single()
         folder = self._resolve(path, root_ok=True)
         if not folder.is_dir():
-            raise Missing("This folder no longer exists.")
+            raise Missing("This folder is no longer available.")
         return folder
 
     def _walk(self):
+        """Yield (path, is_folder, detail) in tree order.
+
+        For a file, detail holds its folder's hidden names and writability, read once. For an
+        unreadable folder it is {"denied": True} and the folder's contents are skipped.
+        """
+        if self.only is not None:
+            if self.only.is_file():
+                yield self.only, False, {"hidden": None, "writable": None}
+            return
         pending = [self.root]
         while pending:
             folder = pending.pop()
@@ -294,12 +448,15 @@ class Vault:
                 if folder == self.root:
                     raise
                 continue
+            detail = {"hidden": set(), "writable": folder_writable(folder)}
             directories = []
             files = []
             for path in children:
+                if path.name.startswith("."):
+                    detail["hidden"].add(path.name)
+                    continue
                 if (
-                    path.name.startswith(".")
-                    or "\\" in path.name
+                    "\\" in path.name
                     or ":" in path.name
                     or any(0xD800 <= ord(c) <= 0xDFFF for c in path.name)
                 ):
@@ -313,50 +470,76 @@ class Vault:
                         files.append(path)
                 except OSError:
                     continue
+            open_folders = []
             for path in directories:
-                yield path, True
+                if readable(path, folder=True):
+                    open_folders.append(path)
+                    yield path, True, None
+                else:
+                    yield path, True, {"denied": True}
             for path in files:
-                yield path, False
-            pending.extend(reversed(directories))
+                yield path, False, detail
+            pending.extend(reversed(open_folders))
+
+    def _entry(self, path: Path, folder: bool, detail: dict | None) -> dict | None:
+        entry = {"path": self._relative(path), "folder": folder}
+        if folder:
+            if detail and detail.get("denied"):
+                entry["denied"] = "Permission denied"
+            return entry
+        try:
+            entry["modified"] = int(path.stat().st_mtime * 1000)
+        except OSError:
+            return None
+        if not readable(path):
+            entry["denied"] = "Permission denied"
+        elif reason := lock_reason(path, detail["hidden"], detail["writable"]):
+            entry["lock"] = reason
+        return entry
 
     def tree(self) -> list[dict]:
         entries = []
-        for path, folder in self._walk():
-            entry = {"path": self._relative(path), "folder": folder}
-            if not folder:
-                try:
-                    entry["modified"] = int(path.stat().st_mtime * 1000)
-                except OSError:
-                    continue
-            entries.append(entry)
+        for path, folder, detail in self._walk():
+            entry = self._entry(path, folder, detail)
+            if entry is not None:
+                entries.append(entry)
         return entries
 
     def _info(self, file: Path, raw: bytes) -> dict:
         return {
-            "path": self._relative(file),
+            "path": self._name(file),
             "revision": _digest(raw),
             "modified": int(file.stat().st_mtime * 1000),
+            "lock": lock_reason(file),
         }
 
     def read(self, path: str) -> dict:
-        file = self._resolve(path, supported=True)
+        file = self._file(path)
         raw = _read(file, MAX_NOTE)
         if file.suffix.lower() in LAYOUT_TYPES:
             return {**self._info(file, raw), "gds": base64.b64encode(raw).decode("ascii")}
         return {**self._info(file, raw), "text": _decode(raw)}
 
     def check(self, paths: list[str]) -> dict:
+        """Report each open file's revision and lock, or why it cannot be read."""
         result = {}
         for path in paths:
+            state = {"revision": None, "lock": None, "denied": None}
             try:
-                file = self._resolve(path, supported=True)
-                result[path] = _digest(_read(file, MAX_NOTE))
+                file = self._file(path)
+                state["revision"] = _digest(_read(file, MAX_NOTE))
+                state["lock"] = lock_reason(file)
+            except Denied as error:
+                state["denied"] = str(error)
+            except Ungranted as error:
+                state["denied"] = str(error)
             except (OSError, VaultError):
-                result[path] = None
+                pass
+            result[path] = state
         return result
 
     def save(self, path: str, text: str, revision: str) -> dict:
-        file = self._resolve(path, supported=True)
+        file = self._file(path, write=True)
         if file.suffix.lower() in LAYOUT_TYPES:
             raise VaultError("GDSII layouts are read-only.")
         try:
@@ -368,9 +551,20 @@ class Vault:
         _decode(previous)  # Never overwrite binary files with a text extension.
         raw = _encode(text, previous)
         if raw != previous:
+            if reason := lock_reason(file):
+                raise Locked(f"“{file.name}” is locked: {reason}. Save a copy to keep your edits.")
             atomic_write(file, raw, expected=revision)
             self._index.pop(path, None)
         return self._info(file, raw)
+
+    def create_single(self) -> dict:
+        """Create the missing note of a single-note session after the person agreed."""
+        if self.only is None:
+            raise VaultError("No single note is open.")
+        if self.only.suffix.lower() not in NOTE_TYPES:
+            raise VaultError("Only Markdown notes can be created.")
+        _create_file(self.only, _encode(f"# {self.only.stem}\n\n"))
+        return {"path": self.only.name}
 
     def create(self, parent: str, name: str, folder: bool = False, text: str | None = None) -> dict:
         directory = self._folder(parent)
@@ -396,6 +590,7 @@ class Vault:
         return {**self._info(file, raw), "text": _decode(raw)}
 
     def _existing(self, path: str) -> Path:
+        self._single()
         item = self._resolve(path)
         if not item.is_dir() and (not item.is_file() or item.suffix.lower() not in FILE_TYPES):
             raise Missing("This file or folder is no longer available.")
@@ -517,7 +712,7 @@ class Vault:
 
     def link_lines(self) -> dict[str, list[tuple[int, str]]]:
         result = {}
-        for file, folder in self._walk():
+        for file, folder, _ in self._walk():
             if not folder and file.suffix.lower() in NOTE_TYPES:
                 try:
                     if links := self._indexed(file).links:
@@ -528,7 +723,7 @@ class Vault:
 
     def tags(self) -> list[dict]:
         counts = Counter()
-        for file, folder in self._walk():
+        for file, folder, _ in self._walk():
             if not folder and file.suffix.lower() in NOTE_TYPES:
                 try:
                     counts.update(self._indexed(file).tags)
@@ -540,7 +735,7 @@ class Vault:
         query = query.strip().casefold()
         tag = tag.lower()
         titles, matches = [], []
-        for file, folder in self._walk():
+        for file, folder, _ in self._walk():
             if folder or (tag and file.suffix.lower() not in NOTE_TYPES):
                 continue
             path = self._relative(file)
@@ -571,14 +766,17 @@ class Vault:
         return (titles + matches)[:100]
 
     def import_image(self, note: str, name: str, data: bytes) -> dict:
-        file = self._resolve(note, note=True)
+        file = self._file(note, write=True, note=True)
         if not data or len(data) > MAX_IMAGE:
             raise VaultError("Choose an image up to 24 MB.")
         extension = Path(name).suffix.lower()
         if extension not in IMAGE_TYPES:
             raise VaultError("Use a PNG, JPEG, GIF, WebP or BMP image.")
         directory = file.parent / "assets"
-        self._resolve(self._relative(directory))
+        if directory.is_symlink() or directory.is_junction():
+            raise VaultError("The assets folder cannot be a link.")
+        if not folder_writable(file.parent if not directory.exists() else directory):
+            raise Locked("This folder is read-only, so the image cannot be saved here.")
         directory.mkdir(exist_ok=True)
         stem = re.sub(r"[^\w -]+", "-", Path(name).stem).strip(" -")[:48] or "Image"
         target = directory / f"{stem}{extension}"
@@ -598,16 +796,27 @@ class Vault:
         source = unquote(url)
         if source.startswith(("/", "\\")) or ":" in source or "\\" in source:
             raise VaultError("Only local images inside the vault are displayed.")
-        self._resolve(note, note=True)
-        parts = list(PurePosixPath(note).parent.parts)
-        for part in PurePosixPath(source).parts:
-            if part == "..":
-                if not parts:
-                    raise VaultError("Image path leaves the vault.")
-                parts.pop()
-            else:
-                parts.append(part)
-        path = self._resolve("/".join(parts))
+        if is_outside(note):
+            # An outside note shows only pictures in its own folder or below it.
+            base = self._file(note).parent
+            path = base
+            for part in PurePosixPath(source).parts:
+                if part in ("..", ".") or part.startswith("."):
+                    raise VaultError("Only images in the note's folder are displayed.")
+                path = path / part
+                if path.is_symlink() or path.is_junction():
+                    raise VaultError("Links to other paths are not displayed.")
+        else:
+            self._resolve(note, note=True)
+            parts = list(PurePosixPath(note).parent.parts)
+            for part in PurePosixPath(source).parts:
+                if part == "..":
+                    if not parts:
+                        raise VaultError("Image path leaves the vault.")
+                    parts.pop()
+                else:
+                    parts.append(part)
+            path = self._resolve("/".join(parts))
         mime = IMAGE_TYPES.get(path.suffix.lower())
         if not mime:
             raise VaultError("Unsupported image format.")

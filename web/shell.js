@@ -12,7 +12,7 @@ import {Settings} from './settings.js'
 import {backlinksByNote} from './inline.js'
 import {itemIcon,itemLabel} from './item-style.js'
 import {$,$$,button,div,drag,el,icon,iconButton,keys,menu,nameOf,parentOf,rowButton,separator,
-  shortcut,showError,span,titleOf} from './ui.js'
+  shortcut,showError,span,titleOf,isOutside} from './ui.js'
 
 const sourcePatterns = {
   python:/^\s*(?:async\s+)?(?:def|class)\s+([\w\p{L}]+)/u,
@@ -29,6 +29,13 @@ const sourcePatterns = {
 }
 
 function label(text) { return span('truncate',text) }
+function lockMark(reason,size=13) {
+  const mark = span('lock-mark',icon('lock',size))
+  mark.dataset.tip = reason
+  mark.setAttribute('aria-label','Locked: '+reason)
+  mark.setAttribute('role','img')
+  return mark
+}
 const alignmentIcons = {left:'text-align-start',center:'text-align-center',right:'text-align-end',justify:'text-align-justify'}
 function quickAction(symbol,title,text,shortcut,run,classes='') {
   const action = button(title,run,'sidebar-action ' + classes,icon(symbol,16),span('label',text))
@@ -219,8 +226,50 @@ export class Shell {
     this.toolbar()
     this.inspector()
     this.saveState()
-    for (const p of this.ws.panes) toggleClass(p.node,'active',p === this.ws.pane)
-    this.ws.native.title([this.ws.active && titleOf(this.ws.active.path),this.ws.name].filter(Boolean).join(' — '))
+    for (const p of this.ws.panes) {
+      toggleClass(p.node,'active',p === this.ws.pane)
+      this.banner(p)
+    }
+    const ws = this.ws
+    ws.native.title(ws.single ? nameOf(ws.active?.path || ws.single.name)
+      : [ws.active && titleOf(ws.active.path),ws.name].filter(Boolean).join(' — '))
+  }
+
+  // A strip above a note that is outside the vault or locked, with what can be done about it.
+  banner(p) {
+    const ws = this.ws, t = p.active
+    const old = Array.from(p.node.children).find(node => node.classList.contains('note-banner'))
+    const note = t && ws.notes.get(t.path)
+    const outside = t && isOutside(t.path)
+    const lock = t && !note?.denied && ws.hardLock(t.path)
+    if (!t || note?.denied || (!outside && !lock)) {
+      old?.remove()
+      toggleClass(p.node,'with-banner',false)
+      return
+    }
+    const editing = outside && !lock && ws.grants.get(t.path) === 'edit'
+    const parts = [icon(lock ? 'lock' : 'external-link',15)]
+    if (outside) parts.push(span('banner-kind','Outside vault'),span('banner-path truncate',t.path))
+    if (lock) parts.push(span('banner-kind','Locked'),span('banner-reason truncate',lock))
+    else parts.push(span('banner-state',editing ? 'Editing' : 'Read-only'))
+    const actions = []
+    if (!editing && (outside || lock)) {
+      const allow = button('Allow editing',() => ws.allowEditing(t.path).catch(showError),'btn small allow-editing',
+        icon('lock-open',14),'Allow editing')
+      if (lock) {
+        allow.disabled = true
+        allow.dataset.tip = 'Locked · ' + lock
+      } else allow.dataset.tip = 'Edit this note until Paper Kite closes'
+      // A read-only vault has nothing to allow, so it shows no button at all.
+      if (outside || !ws.readOnly) actions.push(allow)
+    }
+    if (outside) actions.push(button('Open folder as vault',() => ws.switch(null,parentOf(t.path)),
+      'btn small open-folder',icon('folder-open',14),'Open folder as vault'))
+    const strip = div('note-banner' + (lock ? ' locked' : ' outside'),div('banner-text',...parts),div('banner-actions',...actions))
+    strip.setAttribute('role','note')
+    if (old) old.replaceWith(strip)
+    else p.node.prepend(strip)
+    toggleClass(p.node,'with-banner',true)
   }
 
   layout() {
@@ -232,7 +281,14 @@ export class Shell {
       nodes.push(p.node)
       p.node.onmousedown = () => ws.activate(p)
       p.node.onfocusin = () => ws.activate(p)
-      if (!p.tabs.length) {
+      if (!p.tabs.length && ws.single) {
+        const image = kite(62)
+        image.classList.add('empty-logo')
+        p.node.replaceChildren(div('empty-editor',image,el('h1','',ws.single.name),
+          div('empty-action-list',
+            rowButton('file-text','Reopen note',() => ws.open(ws.single.name)),
+            rowButton('folder-open','Open folder as vault',() => ws.switch(null,ws.single.folder)))))
+      } else if (!p.tabs.length) {
         const image = kite(62)
         image.classList.add('empty-logo')
         const empty = div('empty-editor',image,el('h1','','What will you write?'),
@@ -260,7 +316,7 @@ export class Shell {
     const l = clamp(ws.prefs.leftWidth,200,Math.min(420,Math.max(210,innerWidth-64)))
     const r = clamp(ws.prefs.rightWidth,settings ? 384 : 216,Math.min(460,Math.max(384,innerWidth-60)))
     const preferRight = this.force === 'right' || (ws.panel === 'settings' && this.force !== 'left')
-    let left = ws.left && (available-l-rail >= min || this.force === 'left')
+    let left = !ws.single && ws.left && (available-l-rail >= min || this.force === 'left')
     let right = ws.right && (available-r-rail >= min || preferRight)
     if (left && right && available-l-r < min) {
       if (preferRight) left = false
@@ -271,7 +327,9 @@ export class Shell {
     const inspectorWidth = overlayRight ? Math.min(r,available-rail) : r
     this.left = left
     this.right = right
-    setSize('left-size',left ? l : rail)
+    setSize('left-size',ws.single ? 12 : left ? l : rail)
+    toggleClass(root,'single',ws.single)
+    toggleClass(root,'read-only-vault',ws.readOnly)
     setSize('right-size',right ? r : rail)
     toggleClass(root,'rail',!left)
     toggleClass(root,'right-rail',!right)
@@ -343,6 +401,10 @@ export class Shell {
     $('#primary').replaceChildren(div('primary-row',search,div('split-button',
       pairButton('file-plus','New note','Ctrl+N',() => this.actions.create(false),'new-note'),
       pairButton('folder-plus','New folder','Ctrl+Shift+N',() => this.actions.create(true),'new-folder'))))
+    if (this.ws.readOnly) for (const node of $$('#primary .new-note, #primary .new-folder')) {
+      node.disabled = true
+      node.dataset.tip = this.ws.readOnly
+    }
   }
 
   footer() {
@@ -403,9 +465,14 @@ export class Shell {
       favorites.push(this.section('favorites','Favorites',[],rows))
     }
     const rows = this.childrenOf('')
-    if (!rows.length) rows.push(button('Create your first note',() => this.actions.create(false,''),'empty-tree','Create your first note'))
+    if (!rows.length && !ws.readOnly) rows.push(button('Create your first note',() => this.actions.create(false,''),'empty-tree','Create your first note'))
+    const add = iconButton('plus','New note in vault root',() => this.actions.create(false,''),'small',16)
+    if (ws.readOnly) {
+      add.disabled = true
+      add.dataset.tip = ws.readOnly
+    }
     const actions = [
-      iconButton('plus','New note in vault root',() => this.actions.create(false,''),'small',16),
+      add,
       iconButton('chevrons-down-up','Collapse all folders',() => {
         ws.expanded.clear()
         ws.selectedFolder = null
@@ -420,7 +487,9 @@ export class Shell {
     badge.hidden = count === 0
     badge.dataset.tip = count === 1 ? '1 file' : count.toLocaleString() + ' files'
     heading.firstChild.firstChild.append(badge)
-    container.replaceChildren(...favorites,heading)
+    const notice = ws.readOnly ? div('read-only-notice',icon('lock',14),span('','Read-only vault')) : null
+    if (notice) notice.dataset.tip = ws.readOnly
+    container.replaceChildren(...[notice].filter(Boolean),...favorites,heading)
     if (this.settings?.prefs === ws.prefs) this.settings.updateCounts()
     container.scrollTop = scroll
     container.oncontextmenu = event => {
@@ -461,6 +530,10 @@ export class Shell {
     toggleClass(line,'folder',folder)
     toggleClass(line,'chosen',folder && ws.selectedFolder === path)
     toggleClass(line,'nested',level>0)
+    const lock = entry.denied || entry.lock
+    toggleClass(line,'locked',lock)
+    toggleClass(line,'denied',entry.denied)
+    if (lock) row.append(lockMark(entry.denied ? entry.denied : 'Locked · ' + entry.lock))
     line.append(row)
     if (!entry.virtual) {
       line.draggable = !folder
@@ -553,8 +626,11 @@ export class Shell {
       const tabs = p.tabs.map(t => {
         const caption = titleOf(t.path)
         const doc = ws.notes.get(t.path)
+        const symbol = isOutside(t.path) ? 'external-link' : isLayout(t.path) ? 'layers' : t.source ? 'file-code-2':'file-text'
         const open = button(caption,() => ws.open(t.path,{target:p}),'tab-open',
-          itemIcon(ws.styles.get(t.path),isLayout(t.path) ? 'layers' : t.source ? 'file-code-2':'file-text',15),itemLabel(ws.styles.get(t.path),caption))
+          itemIcon(ws.styles.get(t.path),symbol,15),itemLabel(ws.styles.get(t.path),caption))
+        const lock = ws.hardLock(t.path)
+        if (lock) open.append(lockMark(doc?.denied ? lock : 'Locked · ' + lock,12))
         open.setAttribute('role','tab')
         open.setAttribute('aria-selected',String(p.active===t))
         open.dataset.tip = t.path
@@ -612,6 +688,18 @@ export class Shell {
       }
       return group
     })
+    // One note on its own shows where it lives in place of a single tab.
+    if (ws.single && ws.tabs.length <= 1) {
+      const name = ws.active?.path || ws.single.name
+      const crumbs = div('single-crumbs',icon('folder',15),span('single-folder truncate',ws.single.display || ws.single.folder),
+        icon('chevron-right',13),span('single-name truncate',nameOf(name)))
+      crumbs.dataset.tip = ws.single.path
+      const lock = ws.hardLock(name)
+      if (lock) crumbs.append(lockMark('Locked · ' + lock))
+      parent.replaceChildren(div('single-bar',crumbs,button('Open folder as vault',() => ws.switch(null,ws.single.folder),
+        'btn small open-folder',icon('folder-open',14),'Open folder as vault')))
+      return
+    }
     parent.replaceChildren(...groups)
     $$('.tab-strip',parent).forEach((strip,i) => strip.scrollLeft = saved[i] || 0)
   }
@@ -788,7 +876,8 @@ export class Shell {
 
   inspector() {
     const ws = this.ws
-    const panels = [ws.active?.layout ? ['outline','layers','Layers'] : ['outline','table-of-contents','Outline'],['tags','tags','Tags'],['backlinks','link-2','Backlinks']]
+    const outline = ws.active?.layout && !ws.active.layout.denied ? ['outline','layers','Layers'] : ['outline','table-of-contents','Outline']
+    const panels = ws.single ? [outline] : [outline,['tags','tags','Tags'],['backlinks','link-2','Backlinks']]
     const tabs = panels.map(([id,symbol,title]) => {
       const item = button(title,() => this.showPanel(id),'inspector-tab',icon(symbol,15),span('',title))
       item.setAttribute('aria-pressed',String(ws.panel===id))
@@ -1116,7 +1205,24 @@ export class Shell {
       this.tree()
       this.revealTab()
     },'crumbs',icon('folder',14),label(parent || ws.name),icon('chevron-right',12),label(titleOf(path)))
-    crumbs.dataset.tip = ws.root + '/' + path
+    crumbs.dataset.tip = isOutside(path) ? path : ws.root + '/' + path
+    if (isOutside(path) || ws.single) {
+      crumbs.onclick = null
+      crumbs.disabled = !ws.single
+      crumbs.replaceChildren(icon(ws.single ? 'folder' : 'external-link',14),
+        label(ws.single ? ws.single.display || ws.single.folder : nameOf(parentOf(path)) || parentOf(path)),icon('chevron-right',12),label(nameOf(path)))
+    }
+    const chips = []
+    const lock = ws.hardLock(path)
+    if (ws.single) chips.push(span('status-chip single-chip',icon('file-text',13),'Single note'))
+    if (isOutside(path)) chips.push(span('status-chip outside-chip',icon('external-link',13),'Outside vault'))
+    if (ws.readOnly && !isOutside(path)) chips.push(span('status-chip lock-chip',icon('lock',13),'Read-only vault'))
+    else if (lock) chips.push(span('status-chip lock-chip',icon('lock',13),note.denied ? 'No access' : 'Locked'))
+    for (const chip of chips) if (chip.classList.contains('lock-chip')) chip.dataset.tip = lock || ws.readOnly
+    if (note.denied) {
+      status.replaceChildren(crumbs,div('flex-space'),...chips)
+      return
+    }
     if (isLayout(path)) {
       status.replaceChildren(crumbs,div('flex-space'),span('file-mode',icon('layers',14),'GDSII · Read-only'))
       return
@@ -1144,7 +1250,7 @@ export class Shell {
     lines.id = 'line-count'
     const words = span('line-count')
     words.id = 'word-count'
-    status.replaceChildren(crumbs,div('flex-space'),...(ws.prefs.wordCount && ws.markdown ? [words] : []),lines,saved,caret,mode)
+    status.replaceChildren(crumbs,div('flex-space'),...chips,...(ws.prefs.wordCount && ws.markdown ? [words] : []),lines,saved,caret,mode)
     this.position()
     if (count) this.stats()
   }

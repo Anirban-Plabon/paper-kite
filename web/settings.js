@@ -2,6 +2,7 @@ import {button, div, dropdown, el, field, icon, iconButton, span, toast, showErr
 import {defaults, fonts, codeFonts, isHex, pageZooms, accents, complement, foreground, editorColors} from './theme.js'
 import {formats, fileIcon} from './file-types.js'
 import {fileAccess,toggleAccess,isFileSetting} from './file-access.js'
+import {request} from './bridge.js'
 
 function segment(name,...children) {
   return el('section','settings-section',el('h3','settings-heading',name),div('settings-content',...children))
@@ -29,6 +30,7 @@ export class Settings {
       ['Appearance',div('settings-page',...this.appearance())],
       ['Editor',div('settings-page',...this.editor())],
       ['Files',div('settings-page',this.files())],
+      ['Privacy',div('settings-page',this.privacy())],
     ]
     this.nav = div('setting-choices settings-nav')
     this.nav.setAttribute('role','group')
@@ -84,6 +86,7 @@ export class Settings {
   }
 
   show(section) {
+    if (section === 'Privacy') this.loadTrusted()
     this.section = section
     this.search.value = ''
     this.filter()
@@ -119,7 +122,8 @@ export class Settings {
       if (!page.hidden) found = true
     })
     this.slide(this.nav)
-    this.scope.hidden = !found
+    // Allowed folders always belong to this vault, so the scope picker does not apply.
+    this.scope.hidden = !found || (!query && this.section === 'Privacy')
     this.empty.hidden = found
     if (this.root.parentNode) this.root.parentNode.scrollTop = 0
   }
@@ -410,6 +414,38 @@ export class Settings {
     return el('section','settings-section',
       el('h3','settings-heading access-row access-heading',span('','Supported files'),span('',' Read '),span('',' Write ')),
       div('settings-content',...groups))
+  }
+
+  // Folders whose outside notes open read-only without asking, for this vault only.
+  privacy() {
+    const section = segment('Always allowed folders')
+    const content = section.lastChild
+    let task = 0
+    this.loadTrusted = async () => {
+      const id = ++task
+      let folders
+      try { folders = await request('trusted') } catch (error) { return showError(error) }
+      if (id !== task) return
+      const rows = folders.map(folder => {
+        const remove = iconButton('x','Stop allowing '+folder,async () => {
+          try {
+            await request('untrust',{folder})
+            toast('Notes in '+folder+' will ask again before they open.')
+          } catch (error) { showError(error) }
+          this.loadTrusted()
+        },'small untrust',15)
+        const item = div('setting-row trusted-folder',icon('folder',15),span('setting-label truncate',folder),remove)
+        item.dataset.tip = folder
+        return item
+      })
+      const help = div('setting-row trusted-help',span('setting-help',
+        'Notes in these folders open read-only without asking, in this vault only. Editing still needs your permission each session.'))
+      content.replaceChildren(help,...rows.length ? rows : [div('setting-row trusted-empty',
+        span('setting-help','No folders are always allowed. A note outside this vault asks before it opens.'))])
+      this.filter()
+    }
+    content.append(div('setting-row trusted-empty',span('setting-help','Loading…')))
+    return section
   }
 
   focusProfile() {

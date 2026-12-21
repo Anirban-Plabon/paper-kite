@@ -256,7 +256,7 @@ class VaultTest(unittest.TestCase):
         revision = info["revision"]
         self.assertNotIn("text", info)
         self.assertEqual(base64.b64decode(info["gds"]), data)
-        self.assertEqual(self.vault.check([file.name]), {file.name: revision})
+        self.assertEqual(self.vault.check([file.name])[file.name]["revision"], revision)
         self.assertEqual(self.vault.search("chip"), [{"path": file.name}])
         self.assertEqual(self.vault.search("CONTACT"), [])
         self.vault.create("", "Design", True)
@@ -273,7 +273,7 @@ class VaultTest(unittest.TestCase):
     def test_binary_with_source_suffix_cannot_be_overwritten(self):
         file = self.root / "proprietary.tran"
         file.write_bytes(b"\x00\x01abc")
-        revision = self.vault.check([file.name])[file.name]
+        revision = self.vault.check([file.name])[file.name]["revision"]
         self.assertRaises(VaultError, self.vault.read, file.name)
         self.assertRaises(VaultError, self.vault.save, file.name, "replacement", revision)
         self.assertEqual(file.read_bytes(), b"\x00\x01abc")

@@ -181,6 +181,11 @@
 #panes .cm-search .find-replace-field .find-input { margin-left: 24px }
 #panes .cm-search .find-input::placeholder { color: var(--muted) }
 #panes .cm-search .find-options { display: flex; gap: 3px }
+/* Chromium 83 (Qt WebEngine 5.15) ignores flex gap; compat.js marks it .no-flex-gap. */
+.no-flex-gap #panes .cm-panel.cm-search > * + * { margin-left: 2px }
+.no-flex-gap #panes .cm-search .find-field > * + *,
+.no-flex-gap #panes .cm-search .find-options > * + * { margin-left: 3px }
+.no-flex-gap #panes .cm-search .find-field > * + .find-input { margin-left: 11px }
 #panes .cm-search .find-option {
   width: 26px; height: 26px; border-radius: 6px; color: var(--muted); background: transparent;
   transition: background-color .15s, color .15s, box-shadow .15s;
@@ -361,6 +366,13 @@
   justify-content: var(--place-justify,flex-start);
 }
 .media-row.wrapping { flex-wrap: wrap }
+/* Without flex gap (Chromium 83) each cell takes the gap before it and the row gives it back,
+   so wrapped lines still start flush and centred or right-placed rows keep their place. */
+.no-flex-gap .media-row { margin-left: -32px }
+.no-flex-gap .media-row > * { margin-left: 32px }
+.no-flex-gap .media-row.wrapping { margin-top: -32px }
+.no-flex-gap .media-row.wrapping > * { margin-top: 32px }
+.no-flex-gap .media-cell.editing { flex-basis: calc(100% - 32px) }
 .media-cell { position: relative; flex: 0 1 auto; min-width: 0 }
 .media-cell.editing { flex: 1 0 100% }
 .media-cell .picture { margin: 0; cursor: pointer }
@@ -372,6 +384,7 @@
   opacity: 0; pointer-events: none; transition: opacity .14s;
 }
 .media-tools .icon-button { width: 23px; height: 23px; color: var(--soft) }
+.no-flex-gap .media-tools > * + * { margin-left: 1px }
 .media-cell:hover .media-tools,.media-cell:focus-within .media-tools { opacity: 1; pointer-events: auto }
 .media-cell.editing .media-tools,.media-cell .preview-block .edit-block { display: none }
 .media-cell .image-reset { top: 6px; right: auto; left: 6px }

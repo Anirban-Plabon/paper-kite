@@ -41,7 +41,7 @@ class DesktopTest(unittest.TestCase):
         self.config = self.directory / "config"
         self.errors = []
 
-    def start(self):
+    def start(self, only=None, ready=True):
         from paperkite.desktop import Page
 
         def record(_, level, message, line, source):
@@ -52,7 +52,8 @@ class DesktopTest(unittest.TestCase):
         capture.start()
         self.addCleanup(capture.stop)
         self.addCleanup(self.assertFalse, self.errors)
-        window = self.window = Window(Workspace(self.vault, self.config))
+        root = self.vault if only is None else only.parent
+        window = self.window = Window(Workspace(root, self.config, only))
         window.resize(1350, 850)
         window.show()
         window.activateWindow()
@@ -65,16 +66,18 @@ class DesktopTest(unittest.TestCase):
             QTest.qWait(40)
 
         self.addCleanup(finish)
+        if not ready:
+            return
         self.until(lambda: not window.allow_close)
         self.visible(".cm-content")
 
-    def until(self, condition, timeout=5):
+    def until(self, condition, timeout=5, what=None):
         deadline = time.monotonic() + timeout
         while time.monotonic() < deadline:
             QTest.qWait(30)
             if condition():
                 return
-        self.fail(f"Timed out waiting for {condition}. JS errors {self.errors}")
+        self.fail(f"Timed out waiting for {what or condition}. JS errors {self.errors}")
 
     def js(self, code):
         loop = QEventLoop()
@@ -98,7 +101,8 @@ class DesktopTest(unittest.TestCase):
         self.until(
             lambda: self.js(
                 f"!!document.querySelector({json.dumps(selector)})?.getBoundingClientRect().height"
-            )
+            ),
+            what=f"{selector} to be visible",
         )
 
     def point(self, selector):
@@ -1418,11 +1422,12 @@ class DesktopTest(unittest.TestCase):
         self.assertTrue(re.search(r'<input [^>]*class="task-box"[^>]* checked', html))
         tick = re.search(r"\.task-box:checked::after\s*\{([^}]*)\}", html)
         self.assertIsNotNone(tick)
-        self.assertIn("var(--on-accent)", tick.group(1))
+        self.assertIn("var(--on-green)", tick.group(1))
         self.assertIn("&lt;script&gt;unsafe()", html)
         self.assertNotIn("<script", html)
         self.assertNotIn("javascript:alert", html)
-        self.assertNotIn("contenteditable", html)
+        # Editor-only CSS may name the attribute; no exported element may carry it.
+        self.assertNotRegex(html, r"<[^>]*\scontenteditable")
         self.assertEqual(note.read_text(), saved)
         self.mouse(".alignment")
         self.mouse(".menu [aria-label='Align left']")
@@ -1592,7 +1597,7 @@ class DesktopTest(unittest.TestCase):
         self.key(Qt.Key_P, Qt.ControlModifier | Qt.ShiftModifier)
         self.type("settings")
         self.key(Qt.Key_Return)
-        self.visible("#inspector.settings-open .settings-panel")
+        self.visible(".settings-open #inspector .settings-panel")
         self.mouse(".settings-nav [aria-label=Appearance]")
         self.mouse(".setting-choice[data-value='dark']")
         self.until(lambda: self.js("document.documentElement.dataset.theme === 'dark'"))
@@ -1641,7 +1646,7 @@ class DesktopTest(unittest.TestCase):
         self.assertEqual(color(".wordmark"), "rgb(0, 0, 0)")
         previous_brand = check_brand()
         clear = "rgba(0, 0, 0, 0)"
-        self.assertEqual(background(".tree-row.current"), background("#main"))
+        self.assertEqual(background(".tree-row.current"), background("#panes"))
         # Utility controls are bare glyphs; only the primary action of an area is filled.
         for selector in (".new-note", ".new-folder", ".show-settings", ".history"):
             self.assertEqual(clear, background(selector))
@@ -1749,7 +1754,7 @@ class DesktopTest(unittest.TestCase):
     def test_top_bar_buttons_have_independent_preferences(self):
         (self.vault / "Plan.md").write_text("# Plan")
         self.start()
-        order = "#workspace-actions > .top-star + .page-tool + .export-tool + [aria-label='Split editor']"
+        order = "#workspace-actions > .top-star + .page-tool + .export-tool + .cleanup-tool + [aria-label='Split editor']"
         self.visible(order)
         self.mouse(".show-settings")
         self.mouse("[aria-label='Formatting toolbar']")
@@ -1787,7 +1792,7 @@ class DesktopTest(unittest.TestCase):
         self.mouse(".show-settings")
         prefs = self.config / "preferences.json"
         saved = lambda key, value: self.until(
-            lambda: prefs.exists() and json.loads(prefs.read_text()).get(key) is value
+            lambda: prefs.exists() and json.loads(prefs.read_text()).get(key) == value
         )
 
         self.mouse("[aria-label='Mode button']")
@@ -1802,7 +1807,7 @@ class DesktopTest(unittest.TestCase):
 
         self.mouse("[aria-label='Find button']")
         saved("findButton", True)
-        self.visible("#workspace-actions .export-tool + .find-tool + [aria-label='Split editor']")
+        self.visible("#workspace-actions .export-tool + .cleanup-tool + .find-tool + [aria-label='Split editor']")
         self.mouse(".find-tool")
         self.visible(".cm-search.find-box")
         self.type("an")
@@ -1867,7 +1872,7 @@ class DesktopTest(unittest.TestCase):
             self.js(
                 "Array.from(document.querySelectorAll('.settings-nav button'),b=>b.textContent)"
             ),
-            ["General", "Appearance", "Editor", "Files"],
+            ["General", "Appearance", "Editor", "Files", "Privacy"],
         )
         self.assertFalse(self.js("!!document.querySelector('[aria-label=\"Compact file tree\"]')"))
         self.mouse(".settings-nav [aria-label=Appearance]")
@@ -1892,6 +1897,10 @@ class DesktopTest(unittest.TestCase):
         )
         self.assertEqual(
             "rgb(255, 255, 255)",
+            self.js("getComputedStyle(document.querySelector('#panes')).backgroundColor"),
+        )
+        self.assertEqual(
+            "rgb(241, 241, 242)",
             self.js("getComputedStyle(document.querySelector('#main')).backgroundColor"),
         )
         self.mouse(".settings-nav [aria-label=Editor]")
@@ -1977,7 +1986,7 @@ class DesktopTest(unittest.TestCase):
         self.mouse("[aria-label='Hide note sidebar']")
         self.key(Qt.Key_Comma, Qt.ControlModifier)
         self.mouse(".settings-nav [aria-label=Appearance]")
-        self.visible("#inspector.settings-open .accent-grid")
+        self.visible(".settings-open #inspector .accent-grid")
         self.window.resize(750, 580)
         self.visible("#workspace.rail #inspector .settings-panel")
         self.assertTrue(self.js("""
@@ -1996,7 +2005,7 @@ class DesktopTest(unittest.TestCase):
         self.visible(".all-tags")
         self.mouse("[aria-label='Hide note sidebar']")
         self.mouse(".show-settings")
-        self.visible("#inspector.settings-open .settings-panel")
+        self.visible(".settings-open #inspector .settings-panel")
 
     def test_source_settings_and_split_stay_in_sync(self):
         note = self.vault / "Live.md"
@@ -2183,7 +2192,11 @@ class DesktopTest(unittest.TestCase):
         self.mouse("[aria-label='Layer 1/0']")
         self.visible("[aria-label='Layer 1/0'][aria-pressed=false]")
         self.mouse("[aria-label='Zoom in']")
-        self.assertEqual("133%", self.js("document.querySelector('.layout-zoom').innerText"))
+        # The readout is painted on the next animation frame, which software GL can delay.
+        self.until(
+            lambda: self.js("document.querySelector('.layout-zoom').innerText") == "133%",
+            what="zoom readout 133%",
+        )
         self.drag(".layout-canvas", 30, 40)
         self.mouse("[aria-label='Fit layout']")
         self.mouse(".layout-cell")
@@ -2203,6 +2216,197 @@ class DesktopTest(unittest.TestCase):
         self.visible(".layout-empty")
         self.assertEqual(chip.read_bytes(), raw)
         self.assertEqual((self.vault / "bad.gds").read_bytes(), b"invalid")
+
+
+    # Outside notes, locks and single notes ---------------------------------
+
+    def banner(self):
+        return self.js("document.querySelector('.pane.active .note-banner')?.innerText || ''")
+
+    def read_only(self):
+        return self.js(
+            "document.querySelector('.pane.active .cm-content')?.getAttribute('aria-readonly') === 'true'"
+        )
+
+    def test_outside_note_asks_opens_read_only_and_allows_editing(self):
+        other = self.directory / "Other"
+        other.mkdir()
+        plan = other / "Plan.md"
+        plan.write_text("# Plan\n\nOutside text\n")
+        (self.vault / "Inside.md").write_text("# Inside\n\nSee [the plan](../Other/Plan.md) now\n")
+        self.start()
+        self.mouse("[data-link='../Other/Plan.md']")
+        self.visible(".outside-dialog .open-read-only")
+        self.assertIn(plan.as_posix(), self.js("document.querySelector('.outside-path').textContent"))
+        self.assertTrue(self.js("document.activeElement.classList.contains('open-read-only')"))
+        self.key(Qt.Key_Return)
+        self.visible(".pane.active .note-banner.outside")
+        self.assertIn("Read-only", self.banner())
+        self.assertIn(plan.as_posix(), self.banner())
+        self.until(lambda: self.js("document.querySelector('.tab.selected')?.dataset.path") == plan.as_posix())
+        self.visible(".tab.selected .i-external-link")
+        self.until(self.read_only, what="outside note opened read-only")
+        self.visible(".status-chip.outside-chip")
+        self.mouse(".pane.active .note-banner .allow-editing")
+        self.until(lambda: "Editing" in self.banner(), what="banner to show Editing")
+        self.until(lambda: not self.read_only(), what="editor to become editable")
+        self.js("document.querySelector('.pane.active .cm-content').focus()")
+        self.key(Qt.Key_End, Qt.ControlModifier)
+        self.type(" more")
+        self.until(lambda: "more" in plan.read_text(), what="outside edit saved")
+        self.assertTrue(plan.read_text().startswith("# Plan"))
+
+    def test_outside_dialog_cancel_and_always_allowed_folder(self):
+        other = self.directory / "Other"
+        other.mkdir()
+        (other / "A.md").write_text("# A")
+        (other / "B.md").write_text("# B")
+        (self.vault / "Inside.md").write_text("# Inside\n\nFirst [A](../Other/A.md)\n\nThen [B](../Other/B.md)\n")
+        self.start()
+        self.mouse("[data-link='../Other/A.md']")
+        self.visible(".outside-dialog")
+        self.mouse(".outside-dialog .btn.quiet")
+        self.until(lambda: not self.js("!!document.querySelector('.outside-dialog')"))
+        self.assertEqual(1, self.js("document.querySelectorAll('.tab').length"))
+        self.mouse("[data-link='../Other/A.md']")
+        self.visible(".outside-dialog .outside-trust")
+        self.mouse(".outside-dialog .outside-trust")
+        self.mouse(".outside-dialog .open-read-only")
+        self.visible(".pane.active .note-banner.outside")
+        self.mouse(".tab[data-path='Inside.md'] .tab-open")
+        self.mouse("[data-link='../Other/B.md']")
+        # The folder is allowed, so B opens read-only without asking.
+        self.until(lambda: (other / "B.md").as_posix() in self.banner(), what="B to open without a dialog")
+        self.assertFalse(self.js("!!document.querySelector('.outside-dialog')"))
+        self.assertIn("Read-only", self.banner())
+        trusted = json.loads((self.config / "trusted.json").read_text())
+        self.assertEqual(list(trusted.values()), [[other.as_posix()]])
+        self.mouse(".show-settings")
+        self.mouse(".settings-nav [aria-label=Privacy]")
+        self.visible(".trusted-folder")
+        self.mouse(".trusted-folder .untrust")
+        self.visible(".trusted-empty")
+        self.assertEqual(json.loads((self.config / "trusted.json").read_text()), {})
+
+    def test_link_to_outside_file_inserts_a_relative_path(self):
+        other = self.directory / "Other"
+        other.mkdir()
+        (other / "Plan.md").write_text("# Plan")
+        note = self.vault / "Inside.md"
+        note.write_text("# Inside\n\n")
+        self.start()
+        self.js("document.querySelector('.pane.active .cm-content').focus()")
+        self.key(Qt.Key_End, Qt.ControlModifier)
+        with patch.object(QFileDialog, "getOpenFileName", return_value=(str(other / "Plan.md"), "")):
+            self.key(Qt.Key_P, Qt.ControlModifier | Qt.ShiftModifier)
+            self.type("outside file")
+            self.key(Qt.Key_Return)
+            self.until(lambda: "[Plan](../Other/Plan.md)" in note.read_text(), what="link saved")
+
+    def test_locked_note_shows_a_padlock_and_opens_read_only_until_released(self):
+        (self.vault / "Open.md").write_text("# Open")
+        held = self.vault / "Held.md"
+        held.write_text("# Held\n\ntext")
+        swap = self.vault / ".Held.md.swp"
+        swap.write_text("")
+        self.start()
+        self.visible(".tree-row[data-path='Held.md'] .lock-mark")
+        self.assertFalse(self.js("!!document.querySelector(\".tree-row[data-path='Open.md'] .lock-mark\")"))
+        self.mouse(".tree-row[data-path='Held.md'] .tree-item")
+        self.visible(".pane.active .note-banner.locked")
+        self.assertIn("Open in vim (.Held.md.swp)", self.banner())
+        self.assertTrue(self.js("document.querySelector('.note-banner .allow-editing').disabled"))
+        self.visible(".tab.selected .lock-mark")
+        self.visible(".status-chip.lock-chip")
+        self.until(self.read_only, what="locked note read-only")
+        swap.unlink()
+        self.key(Qt.Key_F5)
+        self.until(lambda: not self.js("!!document.querySelector('.pane.active .note-banner')"),
+                   what="banner to clear after the lock is released")
+        self.until(lambda: not self.read_only(), what="editor editable after release")
+        self.assertTrue(swap.parent.exists())
+
+    @unittest.skipIf(os.geteuid() == 0, "root ignores file permissions")
+    def test_unreadable_note_shows_permission_denied_and_recovers(self):
+        (self.vault / "Readable.md").write_text("# Readable")
+        secret = self.vault / "Secret.md"
+        secret.write_text("# Secret")
+        secret.chmod(0)
+        self.addCleanup(secret.chmod, 0o644)
+        self.start()
+        self.visible(".tree-row.denied[data-path='Secret.md'] .lock-mark")
+        self.mouse(".tree-row[data-path='Secret.md'] .tree-item")
+        self.visible(".pane.active .denied-view")
+        self.visible(".status-chip.lock-chip")
+        secret.chmod(0o644)
+        self.key(Qt.Key_F5)
+        self.until(lambda: not self.js("!!document.querySelector('.pane.active .denied-view')"),
+                   what="denied view to clear")
+        self.visible(".pane.active .cm-content")
+
+    @unittest.skipIf(os.geteuid() == 0, "root ignores file permissions")
+    def test_read_only_vault_disables_changes(self):
+        (self.vault / "A.md").write_text("# A\n\ntext")
+        self.vault.chmod(0o555)
+        self.addCleanup(self.vault.chmod, 0o755)
+        self.start()
+        self.visible(".read-only-notice")
+        self.assertTrue(self.js("document.querySelector('.new-note').disabled"))
+        self.visible(".pane.active .note-banner.locked")
+        self.assertFalse(self.js("!!document.querySelector('.note-banner .allow-editing')"))
+        self.visible(".status-chip.lock-chip")
+        self.until(self.read_only, what="read-only vault note")
+        self.key(Qt.Key_N, Qt.ControlModifier)
+        self.visible(".toast.error")
+        self.assertFalse(self.js("!!document.querySelector('.modal')"))
+
+    def test_single_note_layout_neighbours_and_open_folder(self):
+        folder = self.directory / "Single"
+        folder.mkdir()
+        note = folder / "test.md"
+        note.write_text("# Test\n\nGo to [Next](Next.md) here\n")
+        (folder / "Next.md").write_text("# Next")
+        self.start(only=note)
+        self.until(lambda: self.js("document.querySelector('#workspace').classList.contains('single')"))
+        self.assertEqual("none", self.js("getComputedStyle(document.querySelector('#sidebar')).display"))
+        self.visible(".single-crumbs")
+        self.assertEqual("test.md", self.js("document.querySelector('.single-name').textContent"))
+        self.assertEqual(0, self.js("document.querySelectorAll('.tab').length"))
+        self.assertEqual(1, self.js("document.querySelectorAll('.panel-group .inspector-tab').length"))
+        self.visible(".status-chip.single-chip")
+        self.assertEqual("test.md · Paper Kite", self.window.windowTitle())
+        self.js("document.querySelector('.pane.active .cm-content').focus()")
+        self.key(Qt.Key_End, Qt.ControlModifier)
+        self.type(" saved")
+        self.until(lambda: "saved" in note.read_text(), what="single note saved")
+        # Neighbours are outside the single note and ask first.
+        self.mouse("[data-link='Next.md']")
+        self.visible(".outside-dialog .open-read-only")
+        self.mouse(".outside-dialog .open-read-only")
+        self.until(lambda: self.js("document.querySelectorAll('.tab').length") == 2,
+                   what="tab strip with two notes")
+        self.mouse(".pane.active .note-banner .open-folder")
+        self.until(lambda: not self.js("document.querySelector('#workspace').classList.contains('single')"),
+                   what="folder opened as a vault")
+        self.visible(".tree-row[data-path='Next.md']")
+        self.visible(".tree-row[data-path='test.md']")
+
+    def test_missing_single_note_is_created_only_after_asking(self):
+        note = self.directory / "new.md"
+        self.start(only=note, ready=False)
+        self.visible(".create-note-dialog .create-note")
+        self.assertFalse(note.exists())
+        self.mouse(".create-note-dialog .create-note")
+        self.visible(".cm-content")
+        self.assertEqual("# new\n\n", note.read_text())
+
+    def test_missing_single_note_cancel_closes_without_creating(self):
+        note = self.directory / "new.md"
+        self.start(only=note, ready=False)
+        self.visible(".create-note-dialog .create-note")
+        self.mouse(".create-note-dialog .btn.secondary")
+        self.until(lambda: not self.window.isVisible(), what="window to close")
+        self.assertFalse(note.exists())
 
 
 if __name__ == "__main__":

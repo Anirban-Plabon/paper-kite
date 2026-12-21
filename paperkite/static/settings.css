@@ -76,7 +76,8 @@ body.keyboard .setting-select:focus { border-color: var(--accent); box-shadow: 0
 }
 .step-value::-webkit-inner-spin-button,.step-value::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0 }
 button.toggle-setting { border-radius: 0; position: relative }
-button.toggle-setting:focus-visible,body.keyboard button.toggle-setting:focus { border-radius: 6px }
+body.keyboard button.toggle-setting:focus { border-radius: 6px }
+button.toggle-setting:focus-visible { border-radius: 6px }
 button.toggle-setting:hover:not(:disabled) { background: transparent }
 button.toggle-setting:hover .setting-label { color: var(--accent-ink) }
 .setting-switch {
@@ -104,7 +105,8 @@ button.toggle-setting:hover .setting-label { color: var(--accent-ink) }
 .accent-grid .editor-option[aria-pressed=true],.accent-grid .editor-option[aria-pressed=true]:hover:not(:disabled) {
   border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent);
 }
-.accent-grid button:focus-visible,body.keyboard .accent-grid button:focus { outline: 2px solid var(--accent); outline-offset: 2px }
+body.keyboard .accent-grid button:focus { outline: 2px solid var(--accent); outline-offset: 2px }
+.accent-grid button:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px }
 .accent-grid .editor-option[aria-pressed=true],.accent-grid .editor-option:hover:not(:disabled) { color: var(--ink) }
 .accent-fields {
   display: grid; grid-template-columns: repeat(auto-fit,minmax(116px,1fr));

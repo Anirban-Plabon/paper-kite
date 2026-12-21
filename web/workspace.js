@@ -10,13 +10,20 @@ import {openLayout} from './layout-view.js'
 import {welcome} from './welcome.js'
 import {preferences} from './theme.js'
 import {loadStyles} from './item-style.js'
-import {keys, div, showError, toast, parentOf, nameOf, closePopup, modalOpen} from './ui.js'
+import {keys, div, icon, showError, toast, parentOf, nameOf, closePopup, modalOpen, isOutside} from './ui.js'
 
 const STARTER = 'Welcome to Paper Kite.md'
 const pane = () => ({tabs:[],active:null, node:div('pane')})
 const tab = (path, fields={}) => ({path, source:!isNote(path) || !!fields.source,
   cursor:Number(fields.cursor)||0,scroll:Number(fields.scroll)||0})
 const inside = (path, root) => path === root || path.startsWith(root + '/')
+// A file the person may not read keeps its tab with an explanation in place of the editor.
+function deniedView(parent, note) {
+  parent.replaceChildren(div('denied-view',icon('lock',28),div('denied-title','Permission denied'),
+    div('denied-text','You don’t have permission to read “'+nameOf(note.path)+'”. Ask its owner, or change its permissions, then press F5.')))
+  return {denied:true, focus() {}, destroy() {}, inspector: () => div('inspector-section',
+    div('small-empty','This file cannot be read with your permissions.'))}
+}
 
 export class Workspace {
   constructor(native) {
@@ -42,7 +49,30 @@ export class Workspace {
   get folders() { return this.entries.filter(e => e.folder).map(e => e.path) }
   get markdown() { return isNote(this.active?.path) }
   get writable() { return this.access(this.active?.path) === 'edit' }
-  access(path) { return fileAccess(this.prefs,fileType(path)?.id,extension(path)) }
+  access(path) {
+    const mode = fileAccess(this.prefs,fileType(path)?.id,extension(path))
+    return mode === 'edit' && this.lockOf(path) ? 'read' : mode
+  }
+  entry(path) {
+    if (this.entryIndex?.entries !== this.entries) {
+      this.entryIndex = {entries:this.entries,map:new Map(this.entries.map(e => [e.path,e]))}
+    }
+    return this.entryIndex.map.get(path)
+  }
+  // Why a file cannot be written, or null. Locks come from the file system, never a guess.
+  lockOf(path) {
+    if (!path) return null
+    const note = this.notes.get(path), entry = this.entry(path)
+    const reason = note ? note.denied || note.lock : entry?.denied || entry?.lock
+    if (reason) return reason
+    if (isOutside(path)) return this.grants.get(path) === 'edit' ? null : 'Opened read-only'
+    return this.readOnly || null
+  }
+  // A lock the person cannot lift here, unlike an outside note opened read-only.
+  hardLock(path) {
+    const note = this.notes.get(path), entry = this.entry(path)
+    return (note ? note.denied || note.lock : entry?.denied || entry?.lock) || (!isOutside(path) && this.readOnly) || null
+  }
   get outline() { return this.view?.state.field(plan,false) }
   get directory() { return this.selectedFolder ?? parentOf(this.active?.path || '') }
 
@@ -65,6 +95,10 @@ export class Workspace {
     this.name = vault.name
     this.recent = vault.recent
     this.entries = vault.entries
+    this.readOnly = vault.readOnly || null
+    this.single = vault.single || null
+    this.grants = new Map()
+    const ungranted = []
     const {session} = vault
     this.sharedPrefs = preferences(vault.preferences)
     for (const {id} of formats) this.sharedPrefs[accessKey(id)] = fileAccess(this.sharedPrefs,id)
@@ -72,7 +106,7 @@ export class Workspace {
     this.localPrefs = new Set(Object.keys(session.overrides || {}).filter(k => Object.hasOwn(this.sharedPrefs,k)))
     this.localScope = session.localScope === true
     const files = new Set(this.files)
-    this.virtual = files.size === 0 && this.access(STARTER) !== 'off'
+    this.virtual = !this.single && !this.readOnly && files.size === 0 && this.access(STARTER) !== 'off'
     if (this.virtual) {
       files.add(STARTER)
       this.notes.set(STARTER,{path:STARTER,virtual:true,text:keys(welcome),dirty:false})
@@ -82,7 +116,7 @@ export class Workspace {
     this.expanded = new Set(session.expanded || [])
     this.left = session.left !== false
     this.right = session.right !== false
-    this.panel = ['tags','backlinks','settings'].includes(session.panel) ? session.panel : 'outline'
+    this.panel = [...(this.single ? [] : ['tags','backlinks']),'settings'].includes(session.panel) ? session.panel : 'outline'
     this.settingsOpen = this.panel === 'settings' || session.settingsOpen === true
     this.ui.force = null
     this.ui.settingsScroll = 0
@@ -92,7 +126,7 @@ export class Workspace {
     this.ratio = session.ratio || .5
     this.panes = (session.panes || []).slice(0,2).map(saved => {
       const p = pane()
-      p.tabs = saved.tabs.filter(t => files.has(t.path) && this.access(t.path) !== 'off').map(t => tab(t.path,t))
+      p.tabs = saved.tabs.filter(t => (files.has(t.path) || isOutside(t.path)) && this.access(t.path) !== 'off').map(t => tab(t.path,t))
       p.active = p.tabs.find(t => t.path === saved.active) || p.tabs[0]
       return p
     }).filter(p => p.tabs.length)
@@ -114,7 +148,10 @@ export class Workspace {
           this.mount(p,p.active,doc)
           break
         } catch (error) {
-          showError(error)
+          // Outside notes need the person's permission again in every session.
+          if (error.code === 'grant' || error.code === 'missing' && isOutside(p.active.path)) {
+            if (error.code === 'grant') ungranted.push(p.active.path)
+          } else showError(error)
           p.tabs = p.tabs.filter(t => t !== p.active)
           p.active = p.tabs[0]
         }
@@ -125,6 +162,14 @@ export class Workspace {
     this.ui.render()
     this.ui.tagsChanged()
     this.remember()
+    // Background outside tabs are checked when they are opened.
+    if (ungranted.length) {
+      const paths = [...new Set(ungranted)]
+      toast((paths.length === 1 ? nameOf(paths[0]) + ' is' : paths.length + ' notes are') +
+        ' outside this vault and need your permission again.',async () => {
+        for (const path of paths) await this.openOutside(path).catch(showError)
+      },'Ask again')
+    }
   }
 
   reveal(path) {
@@ -139,7 +184,10 @@ export class Workspace {
     if (this.notes.has(path)) return this.notes.get(path)
     if (!this.loading.has(path)) {
       const epoch = this.epoch
-      const pending = request('read',{path}).then(data => {
+      const pending = request('read',{path}).catch(error => {
+        if (error.code !== 'denied') throw error
+        return {path,text:'',revision:null,denied:error.message}
+      }).then(data => {
         if (epoch !== this.epoch) throw Error('The vault has changed.')
         if (this.access(path) === 'off') throw Error('Opening this file type is disabled in Settings → Files.')
         const doc = {...data,dirty:false}
@@ -156,6 +204,11 @@ export class Workspace {
     p.active = t
     if (t.view || t.layout) return
     p.node.replaceChildren()
+    if (note.denied) {
+      t.layout = deniedView(p.node,note)
+      return
+    }
+    t.locked = !!this.lockOf(t.path)
     if (isLayout(t.path)) {
       t.layout = openLayout(p.node,note,t)
       return
@@ -205,14 +258,36 @@ export class Workspace {
       else if (focus) (t.view || t.layout).focus()
       this.remember()
     } catch (error) {
+      if (error.code === 'grant' && isOutside(path)) {
+        // A remembered outside tab from an earlier session: ask again before reading it.
+        for (const p of this.panes) {
+          const stale = p.tabs.find(t => t.path === path)
+          if (stale && !stale.view && !stale.layout) p.tabs.splice(p.tabs.indexOf(stale),1)
+        }
+        this.ui.tabs()
+        return this.openOutside(path).catch(showError)
+      }
       showError(error)
     }
   }
 
   async followLink(url) {
     if (/^https?:\/\//i.test(url)) return request('open_url',{url})
-    const target = relativeNote(this.active.path, url, this.files)
-    if (!target) return toast('Could not find that note in this vault.', () => this.actions.search(url),'Search')
+    const from = this.active.path
+    let target = !isOutside(from) && !/^file:/i.test(url) && relativeNote(from, url, this.files)
+    if (!target) {
+      let found
+      try {
+        found = await request('resolve_link',{note:from,url})
+      } catch (error) {
+        if (error.code === 'missing') return toast(this.single ? 'Could not find that note.' : 'Could not find that note in this vault.',
+          this.single ? null : () => this.actions.search(url),'Search')
+        return showError(error)
+      }
+      if (found.path) target = found.path
+      else if (!await this.allowOutside(found)) return
+      else target = found.outside
+    }
     await this.open(target)
     const anchor = url.split('#')[1]
     if (anchor && this.outline) {
@@ -220,6 +295,47 @@ export class Workspace {
       const match = this.outline.headings.find(h => slug(h.name) === slug(decodeURIComponent(anchor)))
       if (match) goTo(this.view,match.position+match.level+1)
     }
+  }
+
+  // Ask before opening a note outside the vault. Returns true once it may be read.
+  async allowOutside(found) {
+    if (found.granted) {
+      if (!this.grants.has(found.outside) || found.granted === 'edit') this.grants.set(found.outside,found.granted)
+      return true
+    }
+    const answer = await this.actions.outsidePrompt(found)
+    if (!answer) return false
+    const result = await request('grant',{path:found.outside,edit:answer.edit,folder:answer.folder})
+    this.grants.set(result.path,result.granted)
+    if (answer.folder) this.ui.settings?.loadTrusted?.()
+    return true
+  }
+
+  async openOutside(path) {
+    const found = await request('resolve_link',{note:path,url:'file://'+encodeURI(path.replace(/^([A-Za-z]:)/,'/$1')).replace(/#/g,'%23').replace(/\?/g,'%3F')})
+    if (found.path) return this.open(found.path)
+    if (await this.allowOutside(found)) await this.open(found.outside)
+  }
+
+  async allowEditing(path) {
+    const result = await request('grant',{path,edit:true})
+    this.grants.set(result.path,result.granted)
+    const note = this.notes.get(path)
+    if (note) note.lock = null
+    this.updateLocks()
+    toast('You can now edit ' + nameOf(path) + ' until Paper Kite closes.')
+  }
+
+  // Reconfigure open editors after a lock appears or clears.
+  updateLocks() {
+    for (const p of this.panes) for (const t of p.tabs) {
+      if (t.layout || !t.prefs) continue
+      const locked = !!this.lockOf(t.path)
+      if (t.locked === locked) continue
+      t.locked = locked
+      configureMode(t)
+    }
+    this.ui.refresh()
   }
 
   navigate(reverse) {
@@ -356,7 +472,15 @@ export class Workspace {
 
   async save(note=this.current,explicit=false) {
     if (!note || isLayout(note.path)) return true
-    if (this.access(note.path) !== 'edit') return !note.dirty
+    if (note.denied) return true
+    if (this.access(note.path) !== 'edit') {
+      // A lock that appears while typing keeps the edits in memory until saved elsewhere.
+      if (note.dirty && this.lockOf(note.path) && !note.error) {
+        note.error = Object.assign(Error(this.lockOf(note.path)+'. Save a copy to keep your edits.'),{code:'locked'})
+        this.actions.problem(note)
+      }
+      return !note.dirty
+    }
     if (this.notes.get(note.path) !== note) return false
     while (note.saving) {
       await note.saving
@@ -375,6 +499,7 @@ export class Workspace {
     note.saving = pending.then(result => {
       note.revision = result.revision
       note.modified = result.modified
+      if (result.lock !== undefined) note.lock = result.lock
       note.dirty = note.text !== text
       if (virtual) {
         this.virtual = false
@@ -388,6 +513,11 @@ export class Workspace {
     }).catch(error => {
       note.dirty = true
       note.error = error
+      if (error.code === 'locked' && !isOutside(path)) {
+        // The file system refused the write. Show the lock instead of retrying.
+        note.lock = error.message.replace(/^“[^”]*” is locked: /,'').replace(/\. Save a copy.*$/,'')
+        this.updateLocks()
+      }
       this.actions.problem(note)
     }).finally(() => {
       note.saving = null
@@ -549,6 +679,8 @@ export class Workspace {
   }
 
   checkNewFile(name) {
+    if (this.readOnly) throw Error(this.readOnly)
+    if (this.single) throw Error('Open the folder as a vault to create files.')
     const path = fileType(name.trim()) ? name.trim() : STARTER
     if (this.access(path) !== 'edit') {
       throw Error('Writing '+extension(path).toLowerCase()+' files is disabled in Settings → Files.')
@@ -716,7 +848,7 @@ export class Workspace {
       return false
     }
     clearTimeout(note.timer)
-    Object.assign(note,data,{dirty:false,error:null})
+    Object.assign(note,data,{dirty:false,error:null,denied:null})
     for (const p of this.panes) {
       for (const t of p.tabs) {
         if (t.path !== note.path) continue
@@ -754,10 +886,34 @@ export class Workspace {
       const paths = [...this.notes.values()].filter(n => !n.virtual && !n.saving).map(n => n.path)
       const revisions = paths.length ? await request('check',{paths}) : {}
       if (epoch !== this.epoch || this.busy) return
+      const lockedBefore = new Map(this.tabs.map(t => [t.path,!!this.lockOf(t.path)]))
       this.entries = entries
-      for (const [path,revision] of Object.entries(revisions)) {
+      for (const [path,state] of Object.entries(revisions)) {
         const note = this.notes.get(path)
-        if (!note || note.saving || revision === note.revision || note.error) continue
+        if (!note || note.saving) continue
+        const {revision} = state
+        if (note.denied) {
+          // Permission was granted outside Paper Kite: show the file now.
+          if (revision && await this.reload(note,true)) toast('You can now read ' + nameOf(path))
+          continue
+        }
+        note.lock = state.lock
+        if (state.denied && !revision && !note.error) {
+          if (note.dirty) {
+            note.error = Object.assign(Error(state.denied),{code:'missing'})
+            this.actions.problem(note)
+          } else {
+            note.denied = state.denied
+            for (const p of this.panes) for (const t of p.tabs) {
+              if (t.path !== path) continue
+              detach(t)
+              t.state = null
+              if (t === p.active) this.mount(p,t,note)
+            }
+          }
+          continue
+        }
+        if (revision === note.revision || note.error) continue
         if (isLayout(path) && !revision) {
           await this.drop(path)
           toast(nameOf(path)+' is no longer available.')
@@ -770,9 +926,10 @@ export class Workspace {
           if (await this.reload(note)) toast('Reloaded ' + nameOf(path) + ' from disk')
         }
       }
-      this.ui.tree()
+      if (this.tabs.some(t => lockedBefore.get(t.path) !== !!this.lockOf(t.path))) this.updateLocks()
+      else this.ui.tree()
       this.ui.tagsChanged()
-      if (manual) toast('Vault refreshed')
+      if (manual) toast(this.single ? 'Note refreshed' : 'Vault refreshed')
     } finally { this.checking = false }
   }
 }

@@ -26,8 +26,8 @@ from PyQt5.QtWebChannel import QWebChannel
 from PyQt5.QtWebEngineWidgets import QWebEnginePage, QWebEngineSettings, QWebEngineView
 from PyQt5.QtWidgets import QApplication, QFileDialog, QMainWindow, QMessageBox
 
-from .vault import MAX_IMAGE, VAULT_METHODS, VaultError, atomic_write
-from .workspace import Workspace
+from .vault import MAX_IMAGE, VAULT_METHODS, VaultError, atomic_write, explain
+from .workspace import WORKSPACE_METHODS, Workspace
 
 STATIC = Path(__file__).with_name("static")
 INDEX = QUrl.fromLocalFile(str((STATIC / "index.html").resolve()))
@@ -88,7 +88,8 @@ class Bridge(QObject):
             data = function(**args)
             reply = {"ok": True, "data": data}
         except (VaultError, OSError, ValueError) as error:
-            reply = {"ok": False, "code": getattr(error, "code", "io"), "message": str(error)}
+            code, message = explain(error)
+            reply = {"ok": False, "code": code, "message": message}
         except Exception:  # noqa: BLE001 - never leave a pending WebChannel request
             traceback.print_exc()
             reply = {
@@ -107,6 +108,18 @@ class Bridge(QObject):
         args = json.loads(payload)
         if operation in VAULT_METHODS:
             function = getattr(self.workspace.vault, operation)
+        elif operation in WORKSPACE_METHODS:
+            function = getattr(self.workspace, operation)
+        elif operation == "choose_link":
+            vault = self.workspace.vault
+            name, _ = QFileDialog.getOpenFileName(
+                self.window, "Link to a file", str(vault.root.parent), "Notes (*.md *.markdown *.mdown);;All files (*)"
+            )
+            if not name:
+                self._run(key, lambda: None, {})
+                return
+            function = self.workspace.link_path
+            args = {"note": args["note"], "target": name}
         elif operation == "start":
             function, args = self.workspace.open, {}
         elif operation == "remember":
@@ -119,6 +132,9 @@ class Bridge(QObject):
         elif operation == "switch":
             if args.get("recent"):
                 args = {"recent": args["recent"]}
+            elif args.get("directory"):
+                # "Open folder as vault" from a single note or an outside note.
+                args = {"directory": Path(args["directory"]).expanduser()}
             else:
                 directory = QFileDialog.getExistingDirectory(
                     self.window,
@@ -288,13 +304,13 @@ class Window(QMainWindow):
         event.accept()
 
 
-def launch(root: Path) -> int:
+def launch(root: Path, only: Path | None = None) -> int:
     QApplication.setAttribute(Qt.AA_EnableHighDpiScaling)
     QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps)
     app = QApplication(["paperkite"])
     app.setOrganizationName("Paper Kite")
     app.setApplicationName("Paper Kite")
     config = Path(QStandardPaths.writableLocation(QStandardPaths.AppConfigLocation))
-    window = Window(Workspace(root, config))
+    window = Window(Workspace(root, config, only))
     window.show()
     return app.exec_()

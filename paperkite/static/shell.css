@@ -555,6 +555,8 @@ body.keyboard #toolbar .tool.insert:focus {
 .dock-target.left { left: 0; border-right: 1px dashed var(--stroke) }
 .dock-target.right { right: 0; border-left: 1px dashed var(--stroke) }
 .dock-target.active { border-color: var(--accent) }
+/* A side toolbar runs the full height, so the chosen side zone shows exactly where it lands. */
+.dock-target.left.active,.dock-target.right.active { top: 0 }
 .dock-preview {
   position: absolute; top: 0; left: 0; display: flex; padding: 5px;
   color: var(--soft); background: var(--base); border: 1px solid transparent;
@@ -844,3 +846,95 @@ body.moving-note #workspace { pointer-events: none }
   display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
 }
 .backlink-match { color: var(--accent-ink); background: var(--accent-soft); border-radius: 4px; font-weight: 540 }
+
+/* Qt WebEngine 5.15 is Chromium 83, which ignores gap in flex boxes (it came in Chromium 84).
+   compat.js marks the page .no-flex-gap there, and these rows space their items with margins. */
+.no-flex-gap .primary-row > * + * { margin-left: 6px }
+.no-flex-gap .rail .primary-row > * + * { margin-left: 0; margin-top: 4px }
+.no-flex-gap #navigation-actions > * + *,
+.no-flex-gap .panel-tabs > * + *,
+.no-flex-gap .panel-group > * + * { margin-left: var(--tab-space) }
+.no-flex-gap .right-rail .panel-tabs > * + *,
+.no-flex-gap .right-rail .panel-group > * + * { margin-left: 0; margin-top: var(--tab-space) }
+/* Workspace buttons hide as the window narrows, the first one too. Each takes the gap before
+   it, and the row's own leading margin is given back so the first shown button stays put. */
+.no-flex-gap #workspace-actions { margin-left: 0 }
+.no-flex-gap #workspace-actions > * { margin-left: var(--tab-space) }
+
+/* Outside notes, locks and single notes. Chromium 83 in Qt 5.15 has no flex gap, so these use margins. */
+.lock-mark { display: inline-flex; flex: none; margin-left: 6px; color: var(--amber) }
+.lock-mark .icon { margin: 0 !important }
+.tree-row.denied .tree-item { color: var(--muted) }
+.tab-open .lock-mark { margin-left: 5px }
+.read-only-notice {
+  display: flex; align-items: center; margin: 4px 10px 8px; padding: 7px 10px;
+  border-radius: 7px; font-size: 12px; font-weight: 520; color: var(--amber); background: var(--amber-bg);
+}
+.read-only-notice > .icon { flex: none; margin-right: 7px }
+.pane.with-banner { display: flex; flex-direction: column }
+.pane.with-banner > :not(.note-banner) { flex: 1; min-height: 0; height: auto }
+.note-banner {
+  flex: none; display: flex; align-items: center; min-height: 38px; padding: 5px 10px 5px 14px;
+  border-bottom: 1px solid var(--line); font-size: 12.3px; color: var(--soft); background: var(--blue-bg);
+}
+.note-banner.locked { background: var(--amber-bg) }
+.banner-text > .icon { flex: none; margin-right: 8px }
+.note-banner.locked > .banner-text > .icon { color: var(--amber) }
+.note-banner.outside > .banner-text > .icon { color: var(--blue) }
+.banner-text { display: flex; align-items: center; min-width: 0; flex: 1; margin-right: 10px }
+.banner-kind { font-weight: 600; color: var(--body); flex: none }
+.banner-kind::after, .banner-path::after { content: '·'; margin: 0 7px; color: var(--muted); font-weight: 400 }
+.banner-path { font-family: var(--mono); font-size: 11.5px; min-width: 0 }
+.banner-state { flex: none; font-weight: 540 }
+.banner-actions { display: flex; flex: none }
+.banner-actions > * + * { margin-left: 6px }
+.btn.small {
+  display: inline-flex; align-items: center; height: 27px; padding: 0 9px; font-size: 12px;
+  border: 1px solid var(--stroke); background: var(--raised); color: var(--body); white-space: nowrap;
+}
+.btn.small .icon { margin-right: 5px }
+.btn:disabled { opacity: .55; cursor: default }
+.under-680 .banner-path { display: none }
+.under-590 .note-banner .btn.small .icon { margin-right: 0 }
+.under-590 .note-banner .btn.small .icon ~ * { display: none }
+.denied-view {
+  height: 100%; display: flex; flex-direction: column; align-items: center; justify-content: center;
+  color: var(--muted); text-align: center; padding: 24px;
+}
+.denied-view > .icon { color: var(--amber); margin-bottom: 12px }
+.denied-title { font-size: 17px; font-weight: 620; color: var(--body); margin-bottom: 8px }
+.denied-text { font-size: 13px; max-width: 420px; overflow-wrap: anywhere }
+.status-chip {
+  display: inline-flex; align-items: center; height: 22px; padding: 0 8px; margin-right: 6px; flex: none;
+  border-radius: 11px; font-weight: 540; white-space: nowrap; background: var(--blue-bg); color: var(--blue);
+}
+.status-chip > .icon { margin-right: 5px }
+.status-chip.lock-chip { background: var(--amber-bg); color: var(--amber) }
+.status-chip.single-chip { background: var(--green-bg); color: var(--green) }
+.under-590 .status-chip { font-size: 0; padding: 0 6px }
+.under-590 .status-chip > .icon { margin-right: 0 }
+#workspace.single #sidebar, #workspace.single #resize-left { display: none }
+.single-bar { display: flex; align-items: center; min-width: 0; height: 100%; padding: 0 6px 0 10px }
+.single-crumbs { display: flex; align-items: center; min-width: 0; font-size: 13px; color: var(--body); margin-right: 12px }
+.single-crumbs > * + * { margin-left: 6px }
+.single-crumbs > .icon { flex: none; color: var(--muted) }
+.single-folder { color: var(--muted); min-width: 0 }
+.single-name { font-weight: 580; min-width: 0 }
+.single-bar .open-folder { flex: none }
+.under-475 .single-folder, .under-475 .single-crumbs > .icon:nth-of-type(2) { display: none }
+.lock-label { display: flex; align-items: center; color: var(--amber) }
+.lock-label > .icon { flex: none; margin-right: 6px }
+.outside-path {
+  display: flex; align-items: center; padding: 9px 11px; margin-bottom: 12px; border-radius: 7px;
+  border: 1px solid var(--line); background: var(--chrome); font: 12px/1.5 var(--mono); color: var(--body);
+}
+.outside-path > span { overflow-wrap: anywhere; min-width: 0 }
+.outside-path > .icon { flex: none; color: var(--muted); margin-right: 8px }
+.outside-lock { display: flex; align-items: center; color: var(--amber); font-size: 12.8px; line-height: 1.5 }
+.outside-lock > .icon { flex: none; margin-right: 7px }
+.check-row { display: flex; align-items: center; margin-top: 16px; font-size: 13px; color: var(--body); cursor: pointer }
+.check-row input { flex: none; width: 15px; height: 15px; margin: 0 9px 0 0; accent-color: var(--accent) }
+.outside-dialog { width: 560px }
+.trusted-folder > .icon { flex: none; color: var(--muted); margin-right: 8px }
+.trusted-folder .setting-label { flex: 1; min-width: 0; font-family: var(--mono); font-size: 11.5px }
+.setting-help { color: var(--muted); font-size: 12.5px; line-height: 1.55 }

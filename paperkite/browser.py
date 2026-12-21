@@ -13,8 +13,8 @@ import webbrowser
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-from .vault import MAX_IMAGE, VAULT_METHODS, VaultError
-from .workspace import Workspace
+from .vault import MAX_IMAGE, VAULT_METHODS, VaultError, explain
+from .workspace import WORKSPACE_METHODS, Workspace
 
 STATIC = Path(__file__).with_name("static")
 TYPES = {
@@ -34,10 +34,11 @@ MAX_REQUEST = 4 * ((MAX_IMAGE + 2) // 3) + 65536
 
 
 class BrowserSession:
-    def __init__(self, workspace: Workspace):
+    def __init__(self, workspace: Workspace, stop=None):
         self.workspace = workspace
         self.token = secrets.token_urlsafe(32)
         self.lock = threading.Lock()
+        self.stop = stop
 
     def handle(self, request: dict):
         ws = self.workspace
@@ -53,6 +54,15 @@ class BrowserSession:
                 raise VaultError("Another tab changed the vault. Reload this tab before editing.")
             if operation in VAULT_METHODS:
                 return getattr(ws.vault, operation)(**args)
+            if operation in WORKSPACE_METHODS:
+                return getattr(ws, operation)(**args)
+            if operation == "quit":
+                # Only a single-note launch whose note was never created stops this way.
+                if not (ws.vault.only is not None and not ws.vault.only.exists()):
+                    raise VaultError("Close Paper Kite from its terminal.")
+                if self.stop:
+                    threading.Thread(target=self.stop, daemon=True).start()
+                return None
             if operation == "remember":
                 return ws.remember(**args)
             if operation == "switch":
@@ -121,7 +131,8 @@ class Handler(BaseHTTPRequestHandler):
             request = json.loads(self.rfile.read(length))
             result = {"ok": True, "data": session.handle(request)}
         except (VaultError, OSError, ValueError) as error:
-            result = {"ok": False, "message": str(error), "code": getattr(error, "code", "io")}
+            code, message = explain(error)
+            result = {"ok": False, "message": message, "code": code}
         except (KeyError, TypeError, AttributeError, RecursionError):
             result = {"ok": False, "message": "Invalid request.", "code": "invalid"}
         self.reply(200, json.dumps(result, separators=(",", ":")).encode(), "application/json")
@@ -129,7 +140,7 @@ class Handler(BaseHTTPRequestHandler):
 
 class Server(ThreadingHTTPServer):
     def __init__(self, workspace: Workspace):
-        self.session = BrowserSession(workspace)
+        self.session = BrowserSession(workspace, stop=self.shutdown)
         super().__init__(("127.0.0.1", 0), Handler)
         self.host = "127.0.0.1:" + str(self.server_port)
 
@@ -148,16 +159,16 @@ def _open(url: str):
     webbrowser.open(url, new=1)
 
 
-def launch(root: Path, *, open_browser=True) -> int:
+def launch(root: Path, *, open_browser=True, only: Path | None = None) -> int:
     config = Path(os.environ.get("XDG_CONFIG_HOME") or Path.home() / ".config")
-    workspace = Workspace(root, config / "Paper Kite" / "Paper Kite")
+    workspace = Workspace(root, config / "Paper Kite" / "Paper Kite", only)
     try:
         server = Server(workspace)
     except OSError as error:
         print(f"Could not start a local browser session ({error}).", file=sys.stderr)
         return 1
     with server:
-        print(f"Paper Kite opened {root}\n{server.url}", flush=True)
+        print(f"Paper Kite opened {only or root}\n{server.url}", flush=True)
         print("Keep this terminal open. Press Ctrl+C to stop Paper Kite.", flush=True)
         if open_browser:
             try:

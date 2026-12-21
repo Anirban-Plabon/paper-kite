@@ -126,6 +126,54 @@ class BrowserTests(unittest.TestCase):
         self.assertEqual(api("switch", next_root, recent=root)["root"], root)
         self.assertEqual(api("read", root, path="Plan.md")["text"], "# Tomorrow\n#work")
 
+    def test_browser_outside_notes_and_single_note_quit(self):
+        def api(action, root=None, **args):
+            status, result = self.http.invoke(action, args, root)
+            self.assertEqual(200, status)
+            self.assertTrue(result["ok"], result)
+            return result["data"]
+
+        other = self.base / "Other"
+        other.mkdir()
+        plan = other / "Plan.md"
+        plan.write_text("# Plan")
+        (self.notes / "Inside.md").write_text("[p](../Other/Plan.md)")
+        root = api("start")["root"]
+        found = api("resolve_link", root, note="Inside.md", url="../Other/Plan.md")
+        self.assertEqual(found["outside"], plan.as_posix())
+        _, refused = self.http.invoke("read", {"path": plan.as_posix()}, root)
+        self.assertEqual(refused["code"], "grant")
+        api("grant", root, path=plan.as_posix())
+        doc = api("read", root, path=plan.as_posix())
+        _, locked = self.http.invoke(
+            "save", {"path": plan.as_posix(), "revision": doc["revision"], "text": "x"}, root
+        )
+        self.assertEqual(locked["code"], "locked")
+        self.assertEqual(plan.read_text(), "# Plan")
+        # Only an uncreated single note can stop the server from the page.
+        _, quit_refused = self.http.invoke("quit", {}, root)
+        self.assertFalse(quit_refused["ok"])
+
+        stopped = []
+        single = Workspace(self.base, self.base / "config", self.base / "new.md")
+        self.http = Exchange(single)
+        self.http.server.session.stop = lambda: stopped.append(True)
+        start = api("start")
+        self.assertTrue(start["single"]["missing"])
+        api("quit", start["root"])
+        self.assertFalse((self.base / "new.md").exists())
+        self.until(lambda: stopped)
+
+    def until(self, condition, timeout=2):
+        import time
+
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            if condition():
+                return
+            time.sleep(0.01)
+        self.fail("Timed out")
+
     def test_server_is_loopback_only(self):
         with (
             patch.object(browser.ThreadingHTTPServer, "__init__", return_value=None) as setup,
@@ -144,13 +192,13 @@ class BrowserTests(unittest.TestCase):
             patch.object(browser, "launch", return_value=0) as launch,
         ):
             self.assertEqual(0, main())
-            launch.assert_called_once_with(self.notes, open_browser=True)
+            launch.assert_called_once_with(self.notes, open_browser=True, only=None)
         with (
             patch.object(sys, "argv", ["paperkite", "--no-open", str(self.notes)]),
             patch.object(browser, "launch", return_value=0) as launch,
         ):
             self.assertEqual(0, main())
-            launch.assert_called_once_with(self.notes, open_browser=False)
+            launch.assert_called_once_with(self.notes, open_browser=False, only=None)
 
     def test_wsl_launch_uses_browser_and_prints_the_same_link(self):
         output = io.StringIO()

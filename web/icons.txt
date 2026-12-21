@@ -25,3 +25,5 @@ zoom-in
 zoom-out
 scan
 case-sensitive whole-word regex text-cursor brush-cleaning
+lock
+lock-open

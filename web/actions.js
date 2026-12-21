@@ -6,7 +6,7 @@ import {alignments} from './markdown.js'
 import {customizeItem} from './item-style.js'
 import {exportNote} from './export.js'
 import {button,closeModal,div,dropdown,el,field,formDialog,icon,menu,modal,modalOpen,
-  nameOf,parentOf,setListNavigation,shortcut,titleOf,toast,$} from './ui.js'
+  nameOf,parentOf,setListNavigation,shortcut,span,titleOf,toast,isOutside,$} from './ui.js'
 
 const copyName = path => isNote(path) ? titleOf(path)+' copy'
   : nameOf(path).slice(0,-extension(path).length)+' copy'+extension(path)
@@ -20,8 +20,23 @@ export class Actions {
     document.addEventListener('keydown',e => this.key(e),true)
   }
 
+  // Creating files needs a writable vault. Explain instead of opening a form that would fail.
+  refuseCreate() {
+    const ws = this.ws
+    if (ws.single) {
+      toast('Open the folder as a vault to create notes.',() => ws.switch(null,ws.single.folder),'Open folder')
+      return true
+    }
+    if (ws.readOnly) {
+      toast(ws.readOnly,null,'','error')
+      return true
+    }
+    return false
+  }
+
   create(folder, parent=this.ws.directory, copy) {
     const ws = this.ws
+    if (this.refuseCreate()) return
     const name = field(folder ? 'Folder name' : 'Note name',copy ? copyName(copy.path) : '')
     const directories = [['',ws.name + '  /'],...ws.folders.map(path => [path,path])]
     const location = dropdown('Location',directories,parent)
@@ -84,7 +99,7 @@ export class Actions {
     const copy = () => {
       const name = field('Copy name',copyName(note.path))
       const folders = [['',ws.name + '  /'],...ws.folders.map(path => [path,path])]
-      const parent = parentOf(note.path)
+      const parent = ws.folders.includes(parentOf(note.path)) ? parentOf(note.path) : ''
       const location = dropdown('Location',folders,parent)
       formDialog('Save a copy',[labelled('Name',name),labelled('Location',location)],'Save copy',
         () => ws.saveCopy(note,name.value,location.value))
@@ -100,7 +115,7 @@ export class Actions {
         'The file on disk will replace the current editor contents.')],
         missing ? 'Discard changes':'Reload from disk',abandon,{danger:true})
     }
-    if (!['conflict','missing'].includes(note.error.code)) {
+    if (!['conflict','missing','locked'].includes(note.error.code)) {
       actions.append(button('Retry',() => {closeModal();ws.save(note,true)},'btn secondary','Retry'))
     }
     actions.append(button('Discard changes',discard,'btn quiet danger',missing?'Discard':'Reload from disk'),
@@ -112,26 +127,85 @@ export class Actions {
   fileMenu(target,path,folder) {
     const ws = this.ws
     const fav = ws.favorites.includes(path)
+    // Locked files and read-only vaults keep their names and places.
+    const fixed = ws.readOnly || ws.hardLock(path)
+    const unless = action => fixed ? null : action
     const options = folder ? [
-      ['file-plus','New note',() => this.create(false,path)],
-      ['folder-plus','New folder',() => this.create(true,path)],
+      ['file-plus','New note',unless(() => this.create(false,path))],
+      ['folder-plus','New folder',unless(() => this.create(true,path))],
     ] : [
       [fileIcon(path),isNote(path) ? 'Open note' : 'Open file',() => ws.open(path)],
       ['columns-2','Open in split',() => ws.split(path)],
       ['star',fav?'Remove from favorites':'Add to favorites',() => {ws.favorite(path);ws.ui.topActions()}],
       ...(ws.access(path) === 'edit' ? [['copy','Duplicate',async () => this.create(false,parentOf(path),await ws.load(path))]] : []),
-      ['folder-input','Move to folder…',() => this.move(path)],
+      ['folder-input','Move to folder…',unless(() => this.move(path))],
     ]
     if (!folder && isNote(path) && ws.markdown && ws.writable && path !== ws.current.path) {
       options.push(['merge','Merge into current note…',() => this.mergeNote(path)])
     }
     if (path) options.push(null,
       ['paintbrush','Icon and color…',() => customizeItem(ws,path,folder)],
-      ['pencil','Rename',() => this.rename(path,folder)],
+      ['pencil','Rename',unless(() => this.rename(path,folder))],
       ['clipboard','Copy relative path',() => {ws.native.copy(path);toast('Path copied')}],
-      null,['trash-2','Move to trash',() => this.trash(path,folder),'','danger'])
+      null,['trash-2','Move to trash',unless(() => this.trash(path,folder)),'','danger'])
     else options.push(null,['refresh-cw','Refresh vault',() => ws.refresh(true)])
-    menu(target,options,'left')
+    const panel = menu(target,options,'left')
+    if (fixed) panel.prepend(div('menu-label lock-label',icon('lock',13),span('truncate','Locked · '+fixed)))
+  }
+
+  // Resolves true when the person agrees to create the missing note of a single-note launch.
+  createPrompt(single) {
+    return new Promise(resolve => {
+      let answered = false
+      const finish = value => {
+        if (answered) return
+        answered = true
+        resolve(value)
+      }
+      const panel = modal('Create this note?','create-note-dialog',() => finish(false))
+      const create = button('Create',() => {
+        finish(true)
+        closeModal()
+      },'btn primary create-note','Create')
+      panel.append(div('modal-form',message(single.name + ' doesn’t exist. Are you sure you want to create it?'),
+        div('outside-path',icon('folder',15),span('',single.display || single.folder)),
+        div('modal-footer',button('Cancel',closeModal,'btn secondary','Cancel'),create)))
+      create.focus()
+    })
+  }
+
+  // Ask before reading a note outside the vault. Resolves {edit, folder}, or null to cancel.
+  outsidePrompt(found) {
+    return new Promise(resolve => {
+      let answered = false
+      const finish = value => {
+        if (answered) return
+        answered = true
+        resolve(value)
+      }
+      const panel = modal('Open a note outside this vault?','outside-dialog',() => finish(null))
+      const box = el('input','outside-trust')
+      box.type = 'checkbox'
+      const trust = el('label','check-row',box,span('','Always allow this folder'))
+      trust.dataset.tip = found.folder
+      const answer = edit => () => {
+        finish({edit,folder:box.checked})
+        closeModal()
+      }
+      const readOnly = button('Open read-only',answer(false),'btn primary open-read-only','Open read-only')
+      const editing = button('Open and allow editing',answer(true),'btn secondary open-editing','Open and allow editing')
+      const note = found.lock
+        ? div('outside-lock',icon('lock',14),span('','Locked · ' + found.lock + '. It can only open read-only.'))
+        : message('Read-only keeps the file unchanged. You can allow editing later from the note.')
+      if (found.lock) {
+        editing.disabled = true
+        editing.dataset.tip = 'Locked · ' + found.lock
+      }
+      const path = div('outside-path',icon('external-link',15),span('',found.outside))
+      panel.append(div('modal-form',path,note,trust,
+        div('modal-footer',button('Cancel',closeModal,'btn quiet','Cancel'),editing,readOnly)))
+      readOnly.focus()
+    })
   }
 
   chooseVault() {
@@ -200,18 +274,21 @@ export class Actions {
 
   noteMenu(target) {
     const ws = this.ws, doc = ws.current
-    const options = [['file-plus','New note',() => this.create(false),'Ctrl+N']]
+    const options = ws.single || ws.readOnly ? [] : [['file-plus','New note',() => this.create(false),'Ctrl+N']]
     if (doc) {
       options.push(...this.fileCommands(true))
       if (!ws.prefs.splitButton && ws.panes.length < 2) options.push(['columns-2','Split editor',() => ws.split()])
       if (ws.markdown) options.push(['download','Export note',() => this.exportMenu(target)])
-      if (!doc.virtual) {
+      if (ws.single) options.push(null,['folder-open','Open folder as vault',() => ws.switch(null,ws.single.folder)])
+      else if (isOutside(doc.path)) options.push(null,['folder-open','Open its folder as vault',() => ws.switch(null,parentOf(doc.path))])
+      else if (!doc.virtual) {
+        const unless = action => ws.readOnly || ws.hardLock(doc.path) ? null : action
         options.push(null,
           ['paintbrush','Icon and color',() => customizeItem(ws,doc.path,false)],
-          ['pencil','Rename',() => this.rename(doc.path,false),'F2'])
+          ['pencil','Rename',unless(() => this.rename(doc.path,false)),'F2'])
         if (ws.writable) options.push(['copy','Duplicate',() => this.create(false,parentOf(doc.path),doc)])
-        options.push(['folder-input','Move to folder',() => this.move(doc.path)],
-          ['trash-2','Move to trash',() => this.trash(doc.path,false),'','danger'])
+        options.push(['folder-input','Move to folder',unless(() => this.move(doc.path))],
+          ['trash-2','Move to trash',unless(() => this.trash(doc.path,false)),'','danger'])
       }
     }
     if (ws.markdown && ws.writable) options.push(null,['type',ws.prefs.toolbar ? 'Hide toolbar' : 'Show toolbar',() => {
@@ -293,7 +370,7 @@ export class Actions {
           ws.favorite(doc.path);ws.ui.topActions()
         }],
         ['x','Close tab',() => ws.closeTab(ws.pane,ws.active),'Ctrl+W'])
-      if (!doc.virtual) commands.push(['paintbrush',ws.markdown ? 'Change note icon and color' : 'Change file icon and color',() => customizeItem(ws,doc.path,false)],
+      if (!doc.virtual && !ws.single && !isOutside(doc.path)) commands.push(['paintbrush',ws.markdown ? 'Change note icon and color' : 'Change file icon and color',() => customizeItem(ws,doc.path,false)],
         ['pencil',ws.markdown ? 'Rename note' : 'Rename file',() => this.rename(doc.path,false),'F2'],
         ['folder-input','Move to folder…',() => this.move(doc.path)])
     }
@@ -408,7 +485,8 @@ export class Actions {
           event.target.closest('#inspector, .show-settings, .account')) {
         action = () => ws.ui.closeSettings()
       }
-      if (key === 'f2' && ws.current && !ws.current.virtual) action = () => this.rename(ws.current.path,false)
+      if (key === 'f2' && ws.current && !ws.current.virtual && !ws.single && !isOutside(ws.current.path) &&
+        !ws.readOnly && !ws.hardLock(ws.current.path)) action = () => this.rename(ws.current.path,false)
       if (key === 'f5') action = () => ws.refresh(true)
     } else if (event.shiftKey) {
       action = ({
@@ -419,7 +497,9 @@ export class Actions {
     } else if (!event.altKey) {
       action = ({
         n:() => this.create(false),t:() => this.newTab(),o:() => ws.switch(),
-        k:() => this.search(),p:() => this.search(),s:() => ws.save(ws.current,true),
+        // A single note has no vault to search, so these find text in the note.
+        k:() => ws.single ? ws.view && openSearchPanel(ws.view) : this.search(),
+        p:() => ws.single ? ws.view && openSearchPanel(ws.view) : this.search(),s:() => ws.save(ws.current,true),
         w:() => ws.panel === 'settings' && ws.ui.right && event.target.closest('#inspector, .show-settings, .account')
           ? ws.ui.closeSettings() : ws.closeTab(ws.pane,ws.active),',':() => this.settings(),
         '\\':() => ws.panes.length>1 ? ws.merge() : ws.split(),tab:() => this.cycle(1),

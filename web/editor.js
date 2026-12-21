@@ -62,11 +62,11 @@ const syntax = HighlightStyle.define([
 
 const mirror = Annotation.define()
 const mode = new Compartment()
-function modeOf({path,source:raw,prefs}) {
+function modeOf({path,source:raw,prefs,locked}) {
   const note = isNote(path)
   const pages = !raw && prefs.pageView
   const numbers = !pages && (raw ? prefs.lineNumbers : prefs.noteLineNumbers)
-  const readOnly = fileAccess(prefs,fileType(path).id,extension(path)) !== 'edit'
+  const readOnly = !!locked || fileAccess(prefs,fileType(path).id,extension(path)) !== 'edit'
   return [
     EditorState.readOnly.of(readOnly), EditorView.editable.of(!readOnly),
     readOnly ? [

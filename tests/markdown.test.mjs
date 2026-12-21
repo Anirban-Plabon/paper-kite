@@ -184,8 +184,12 @@ test('tree drops encode vault names and move only local paths', () => {
   assert.equal(rebase('<A (1).md>'),'<../../Notes/A%20%281%29.md>')
   assert.equal(rebase('../Map.md#north'),'../../Map.md#north')
   assert.equal(rebase('assets/pin%201.png',true),'../../Notes/assets/pin%201.png')
+  // A link that climbs above the vault keeps pointing at the same outside file.
+  assert.equal(rebase('../../escape.md'),'../../../escape.md')
+  assert.equal(rebase('../../Other/My%20plan.md#goals'),'../../../Other/My%20plan.md#goals')
+  assert.equal(rebase('../../escape.md',true),'../../escape.md')
   for (const url of ['https://test.local/image.png','data:image/png;base64,AAA','#top',
-    'missing.md','/Map.md','../../escape.md','bad%ZZ','unknown.svg']) {
+    'missing.md','/Map.md','bad%ZZ','unknown.svg','../../folder']) {
     assert.equal(rebase(url),url)
     assert.equal(rebase(url,true),url)
   }

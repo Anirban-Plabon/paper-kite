@@ -6,6 +6,8 @@ export const $$ = (selector, root = document) => Array.from(root.querySelectorAl
 export const nameOf = path => path.split('/').pop()
 export const titleOf = path => nameOf(path).replace(/\.(md|markdown|mdown)$/i, '')
 export const parentOf = path => path.split('/').slice(0, -1).join('/')
+// Vault names are relative. An absolute name is a file outside the vault.
+export const isOutside = path => /^(?:\/|[A-Za-z]:\/)/.test(path || '')
 export const isMac = /Mac/.test(navigator.platform)
 export const keys = binding => isMac ? binding.replace(/Ctrl/g, '⌘').replace(/Alt/g, '⌥') : binding
 

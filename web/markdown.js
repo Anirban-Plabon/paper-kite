@@ -401,6 +401,22 @@ export function noteLink(note, target) {
   return '[' + label + '](' + relativeURL(note,target) + ')'
 }
 
+// A relative link that climbs above the vault root names a file outside it. Keep
+// the climb as leading '..' parts so the link can be rebased like any other.
+export function escapingTarget(note, url) {
+  let dest
+  try { dest = decodeURIComponent(url) } catch { return null }
+  if (!dest || /^\/|^[a-z][\w+.-]*:|\\/i.test(dest) || !/\.[\w-]+$/.test(dest)) return null
+  const parts = note.split('/').slice(0,-1), up = []
+  for (const part of dest.split('/')) {
+    if (!part || part === '.') continue
+    if (part !== '..') parts.push(part)
+    else if (parts.length) parts.pop()
+    else up.push('..')
+  }
+  return up.length ? [...up,...parts].join('/') : null
+}
+
 export function rebaseLink(raw, image, oldPath, newPath, files, keepSource=false) {
   const bracketed = raw.startsWith('<') && raw.endsWith('>')
   const url = bracketed ? raw.slice(1,-1) : raw
@@ -420,7 +436,7 @@ export function rebaseLink(raw, image, oldPath, newPath, files, keepSource=false
     }
     target = parts.join('/')
     if (!/\.(png|jpe?g|webp|bmp|gif)$/i.test(target)) return raw
-  } else target = relativeNote(oldPath,path,files)
+  } else target = relativeNote(oldPath,path,files) || escapingTarget(oldPath,path)
   if (!target || (target === oldPath && !keepSource)) return raw
   const next = relativeURL(newPath,target) + url.slice(path.length)
   return bracketed ? '<' + next + '>' : next

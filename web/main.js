@@ -17,9 +17,25 @@ async function start() {
   workspace.actions = new Actions(workspace)
   window.paperKiteClose = () => workspace.finish()
   // Measure the toolbar, editor and tables with the same faces used for painting.
-  const [vault] = await Promise.all([request('start'),
+  let [vault] = await Promise.all([request('start'),
     document.fonts.load('16px Inter').catch(() => {}),
     document.fonts.load('italic 16px Inter').catch(() => {})])
+  if (vault.single?.missing) {
+    // Launched with a note that does not exist yet: create it only if the person agrees.
+    $('#starting').hidden = true
+    const create = await workspace.actions.createPrompt(vault.single)
+    $('#starting').hidden = false
+    if (!create) {
+      if (native.browser) {
+        await request('quit').catch(() => {})
+        $('#starting').replaceChildren(div('startup-error','Nothing was created.',
+          div('','Paper Kite has stopped. You can close this tab.')))
+      } else native.finish()
+      return
+    }
+    await request('create_single')
+    vault = await request('start')
+  }
   $('#workspace').hidden = false
   await workspace.init(vault)
   $('#starting').remove()
