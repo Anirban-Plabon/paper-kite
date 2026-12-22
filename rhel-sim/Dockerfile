@@ -31,6 +31,10 @@ RUN dnf -y module enable nodejs:20 \
     && ln -s /opt/rh/gcc-toolset-13/root/usr/bin/gcc /usr/local/bin/gcc \
     && ln -s /opt/rh/gcc-toolset-13/root/usr/bin/g++ /usr/local/bin/g++
 
+# The container image ships coreutils-single; the server has full coreutils,
+# whose /etc/profile.d/colorls.sh gives ll and coloured ls.
+RUN dnf -y install --allowerasing coreutils && dnf clean all
+
 # Accounts: an admin who owns the common folder, and several ordinary users.
 RUN useradd -u 12300 -m kiteadmin \
     && useradd -u ${USER_UID} -d ${USER_HOME} -m ${USER_NAME} \

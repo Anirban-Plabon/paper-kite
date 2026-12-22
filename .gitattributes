@@ -1,0 +1,4 @@
+# Shell scripts run inside Linux (the RHEL image, the server): keep LF on Windows checkouts.
+*.sh text eol=lf
+deploy/paper-kite text eol=lf
+rhel-sim/Dockerfile text eol=lf
