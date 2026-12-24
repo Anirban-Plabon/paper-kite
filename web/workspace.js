@@ -455,7 +455,7 @@ export class Workspace {
       return
     }
     const note = await this.load(t.path)
-    if (note.dirty && !await this.save(note)) return
+    if (this.prefs.autoSave && note.dirty && !await this.save(note)) return
     if (!target.tabs.some(other => other.path === t.path)) {
       // Preserve the tab's editor state and undo history across the move.
       detach(t)
@@ -465,12 +465,19 @@ export class Workspace {
     await this.open(t.path,{target,history:false,focus:true})
   }
 
+  // Returns false when unsaved changes keep the tab open.
   async closeTab(p,t) {
     if (!t || !p.tabs.includes(t)) return
     const note = this.notes.get(t.path)
-    if (note?.dirty && !await this.save(note)) return
+    const last = this.tabs.filter(other => other.path === t.path).length === 1
+    if (note?.dirty && this.prefs.autoSave && !await this.save(note)) return false
+    if (note && last && !await this.settle([note])) return false
     const index = p.tabs.indexOf(t)
     if (index < 0) return
+    if (note?.dirty && last) {
+      note.dirty = false
+      if (note.virtual) note.text = keys(welcome)
+    }
     p.tabs.splice(index,1)
     if (p.active === t) {
       detach(t)
@@ -508,7 +515,8 @@ export class Workspace {
     if (!this.writable) throw Error('Enable writing in Settings → Files before merging.')
     if (!target || !this.markdown || !isNote(path) || path === target.path || !this.files.includes(path)) throw Error('Choose another note.')
     if (!await this.flush()) return false
-    const {text} = await request('read',{path})
+    const source = this.notes.get(path)
+    const {text} = source?.dirty ? source : await request('read',{path})
     if (this.view !== view || !view.dom.isConnected) throw Error('The destination changed. Reopen Merge note.')
     if (!text.trim()) throw Error('The selected note is empty.')
     const edits = rebasedLinks(text,path,target.path,this.files,{merge:true})
@@ -552,7 +560,7 @@ export class Workspace {
       if (other !== t && other.path === note.path) synchronize(other,update.changes)
     }
     clearTimeout(note.timer)
-    if (!note.error) note.timer = setTimeout(() => this.save(note),500)
+    if (this.prefs.autoSave && !note.error) note.timer = setTimeout(() => this.save(note),500)
     this.ui.changed(note,wasDirty)
   }
 
@@ -611,15 +619,37 @@ export class Workspace {
     })
     this.ui.saveState()
     await note.saving
-    if (note.dirty && !note.error) return this.save(note)
-    return !note.error
+    if (note.dirty && !note.error && this.prefs.autoSave) return this.save(note)
+    return !note.error && !note.dirty
   }
 
-  async flush() {
+  // Save pending edits before an action. Without autosave, only the files and folders
+  // the action changes are saved; other notes keep their unsaved edits.
+  async flush(paths=[]) {
     for (const note of this.notes.values()) {
-      if ((note.dirty || note.saving) && !await this.save(note)) return false
+      if (!this.prefs.autoSave && !paths.some(path => inside(note.path,path))) await note.saving
+      else if ((note.dirty || note.saving) && !await this.save(note)) return false
     }
     return true
+  }
+
+  // Turning autosave on also saves the edits already waiting.
+  saveWaiting() {
+    if (!this.prefs.autoSave) return
+    for (const note of this.notes.values()) if (note.dirty && !note.error) this.save(note)
+  }
+
+  // Without autosave, ask before closing would lose edits. False means stay here.
+  async settle(notes=[...this.notes.values()]) {
+    if (this.prefs.autoSave) return true
+    for (const note of notes) await note.saving
+    const unsaved = notes.filter(note => note.dirty)
+    if (!unsaved.length) return true
+    const answer = await this.actions.unsaved(unsaved)
+    if (answer === 'save') {
+      for (const note of unsaved) if (!await this.save(note,true)) return false
+    }
+    return answer
   }
 
   // Takes [extension, mode] pairs; extensions that share a mode change together.
@@ -635,7 +665,7 @@ export class Workspace {
     const epoch = this.epoch
     if (mode !== 'edit') {
       for (const note of this.notes.values()) {
-        if (matches(note.path) && (note.dirty || note.saving) && !await this.save(note)) return
+        if (this.prefs.autoSave && matches(note.path) && (note.dirty || note.saving) && !await this.save(note)) return
       }
       if (this.epoch !== epoch) return
       if ([...this.notes.values()].some(n => matches(n.path) && (n.dirty || n.saving))) {
@@ -700,9 +730,10 @@ export class Workspace {
     if (this.busy) return
     if (this.exporting) await this.exporting.catch(showError)
     if (this.native.browser && !recent && !directory) return this.actions.chooseVault()
-    this.busy = true
     closePopup()
     document.activeElement?.blur()
+    if (!await this.settle() || this.busy) return
+    this.busy = true
     document.body.classList.add('switching')
     try {
       if (!await this.flush()) return
@@ -719,12 +750,15 @@ export class Workspace {
     if (this.moving) await this.moving.catch(showError)
     if (this.exporting) await this.exporting.catch(showError)
     if (this.busy) return
-    this.busy = true
     closePopup()
     document.activeElement?.blur()
+    const answer = await this.settle()
+    if (!answer || this.busy) return
+    this.busy = true
     document.body.classList.add('switching')
     try {
       if (!await this.flush()) return
+      if (answer === 'discard') for (const note of this.notes.values()) note.dirty = false
       await this.remember(true)
       this.ready = false
       clearTimeout(this.timer)
@@ -786,7 +820,7 @@ export class Workspace {
       throw Error('Enable the destination file type in Settings → Files.')
     }
     this.checkGuideName(parentOf(path),name)
-    if (!await this.flush()) throw Error('Some changes could not be saved, so nothing was renamed.')
+    if (!await this.flush([path])) throw Error('Some changes could not be saved, so nothing was renamed.')
     const result = await request('rename',{path,name})
     if (path === result.path) return
     this.remap(path,result.path)
@@ -834,7 +868,7 @@ export class Workspace {
   }
 
   async moveFiles(items,files,moved,undoing) {
-    if (!await this.flush()) return
+    if (!await this.flush(items.map(({path}) => path))) return
     const done = []
     try {
       for (const item of items) done.push(await this.moveFile(item,files,moved))
@@ -945,7 +979,7 @@ export class Workspace {
   }
 
   async trash(path) {
-    if (!await this.flush()) return
+    if (!await this.flush([path])) return
     const {token} = await request('trash',{path})
     const styles = [...this.styles].filter(([key]) => inside(key,path))
     await this.drop(path)

@@ -673,7 +673,7 @@ body.keyboard #toolbar .tool.insert:focus {
 .crumbs .truncate:first-of-type { flex-shrink: 1.6 }
 .crumbs .truncate:last-child { color: var(--soft) }
 .caret { min-width: 15ch; margin: 0 10px 0 5px; flex-shrink: 0; white-space: nowrap; font-variant-numeric: tabular-nums }
-.view-mode,.save-indicator,.zoom-group { flex-shrink: 0 }
+.view-mode,.save-indicator,.autosave-toggle,.zoom-group { flex-shrink: 0 }
 .zoom-group { display: flex; margin-right: 6px; border-radius: 6px; background: var(--accent-soft) }
 .zoom-group button { position: relative; color: var(--accent-ink); font-weight: 500; font-variant-numeric: tabular-nums }
 .zoom-group button:hover:not(:disabled) { color: var(--accent-ink); background: var(--accent-faint) }
@@ -687,12 +687,17 @@ body.keyboard #toolbar .tool.insert:focus {
 .under-475 .file-mode { max-width: 36%; overflow: hidden }
 .view-mode { color: var(--soft); font-weight: 480; background: var(--surface) }
 .view-mode .icon, .save-indicator .icon { margin-right: 5px }
+.autosave-toggle .icon { margin-right: 5px }
+#status .autosave-toggle.on { color: var(--accent-ink) }
+.under-680 .autosave-toggle .icon { margin-right: 0 }
+.under-680 .autosave-label { display: none }
 .save-indicator { min-width: 78px; justify-content: flex-start }
 .save-dot { width: 4px; height: 4px; margin-right: 5px; border-radius: 50%; background: var(--green) }
 .save-dot.pending { background: var(--danger) }
 @media (prefers-reduced-motion: no-preference) {
   .save-dot.pending { animation: save-blink .8s ease-in-out infinite }
 }
+.save-dot.pending.still { animation: none }
 @keyframes save-blink { 50% { opacity: .2 } }
 .save-indicator.problem { color: var(--danger); background: var(--danger-bg) }
 

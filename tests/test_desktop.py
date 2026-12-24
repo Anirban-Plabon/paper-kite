@@ -39,7 +39,13 @@ class DesktopTest(unittest.TestCase):
         self.vault = self.directory / "Notes"
         self.vault.mkdir()
         self.config = self.directory / "config"
+        self.config.mkdir()
+        # Autosave is off by default. Most tests watch the file for what they typed.
+        self.autosave(True)
         self.errors = []
+
+    def autosave(self, on):
+        (self.config / "preferences.json").write_text(json.dumps({"autoSave": on} if on else {}))
 
     def start(self, only=None, ready=True):
         from paperkite.desktop import Page
@@ -1941,6 +1947,97 @@ class DesktopTest(unittest.TestCase):
         self.until(lambda: "mermaid" not in note.read_text())
         self.key(Qt.Key_Z, Qt.ControlModifier)
         self.until(lambda: "graph TD\nA --> B" in note.read_text())
+
+    def test_autosave_is_off_until_turned_on(self):
+        self.autosave(False)
+        plan, other = self.vault / "Plan.md", self.vault / "Other.md"
+        other.write_text("other")
+        plan.write_text("plan")
+        os.utime(other, (1, 1))
+        self.start()
+        self.visible(".autosave-toggle[aria-checked=false]")
+        self.mouse(".cm-content .cm-line:last-child")
+        self.key(Qt.Key_End, Qt.ControlModifier)
+        self.type(" one")
+        QTest.qWait(1200)
+        self.assertEqual("plan", plan.read_text())
+        self.visible(".tab.dirty")
+        self.assertIn("Unsaved", self.js("document.querySelector('.save-indicator').textContent"))
+        self.key(Qt.Key_S, Qt.ControlModifier)
+        self.until(lambda: plan.read_text() == "plan one")
+        self.until(lambda: not self.js("!!document.querySelector('.tab.dirty')"))
+        # Renaming another note leaves these edits alone. Renaming this one saves them.
+        self.type(" two")
+        self.tree_options("Other.md")
+        self.mouse("[aria-label='Rename']")
+        self.visible(".modal input")
+        self.key(Qt.Key_A, Qt.ControlModifier)
+        self.type("Moved.md")
+        self.key(Qt.Key_Return)
+        self.until(lambda: (self.vault / "Moved.md").exists())
+        self.assertEqual("plan one", plan.read_text())
+        # Turning autosave on saves what was waiting, then follows typing. The choice is kept.
+        self.mouse(".autosave-toggle")
+        self.until(lambda: plan.read_text() == "plan one two")
+        self.visible(".autosave-toggle[aria-checked=true]")
+        self.type(" three")
+        self.until(lambda: plan.read_text() == "plan one two three")
+        prefs = self.config / "preferences.json"
+        self.until(lambda: json.loads(prefs.read_text()).get("autoSave") is True)
+
+    def test_closing_with_autosave_off_asks_first(self):
+        self.autosave(False)
+        plan, other = self.vault / "Plan.md", self.vault / "Other.md"
+        plan.write_text("plan")
+        other.write_text("other")
+        os.utime(plan, (1, 1))
+        self.start()
+
+        def edit(path, text):
+            self.mouse(f".tree-row[data-path='{path}'] .tree-item")
+            self.until(lambda: self.js("document.querySelector('.tab.selected').dataset.path") == path)
+            self.mouse(".pane.active .cm-content .cm-line:last-child")
+            self.key(Qt.Key_End, Qt.ControlModifier)
+            self.type(text)
+            self.visible(".tab.selected.dirty")
+
+        tabs = "document.querySelectorAll('.tab').length"
+        edit("Plan.md", " draft")
+        count = self.js(tabs)
+        self.key(Qt.Key_W, Qt.ControlModifier)
+        self.mouse(".unsaved [aria-label=Cancel]")
+        self.assertEqual(count, self.js(tabs))
+        self.visible(".tab.selected.dirty")
+        self.key(Qt.Key_W, Qt.ControlModifier)
+        self.mouse(".unsaved [aria-label='Don’t save']")
+        self.until(lambda: not self.js("!!document.querySelector('.tab[data-path=\"Plan.md\"]')"))
+        self.assertEqual("plan", plan.read_text())
+        # Reopening shows the file, not the discarded text.
+        edit("Plan.md", " again")
+        self.assertIn("plan again", self.js("document.querySelector('.cm-content').innerText"))
+        self.window.close()
+        self.visible(".unsaved")
+        self.key(Qt.Key_Escape)
+        self.until(lambda: not self.js("!!document.querySelector('.unsaved')"))
+        self.assertTrue(self.window.isVisible())
+        self.assertEqual("plan", plan.read_text())
+        self.window.close()
+        self.mouse(".unsaved .primary")
+        self.until(lambda: not self.window.isVisible())
+        self.assertEqual("plan again", plan.read_text())
+        self.assertEqual("other", other.read_text())
+
+    def test_quit_without_saving_when_autosave_is_off(self):
+        self.autosave(False)
+        note = self.vault / "Plan.md"
+        note.write_text("plan")
+        self.start()
+        self.mouse(".cm-content .cm-line:last-child")
+        self.type("x")
+        self.window.close()
+        self.mouse(".unsaved [aria-label='Don’t save']")
+        self.until(lambda: not self.window.isVisible())
+        self.assertEqual("plan", note.read_text())
 
     def test_external_edit_and_close_flush(self):
         self.start()

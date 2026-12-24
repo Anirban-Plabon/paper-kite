@@ -341,6 +341,8 @@ export function formDialog(title, content, submit, run, {danger, classes, cancel
       const value = await run()
       if (panel.isConnected && value !== false) closeModal()
     } catch (failure) {
+      // Another dialog may have taken this one's place.
+      if (!panel.isConnected) throw failure
       error.textContent = failure.message
     } finally {
       confirm.disabled = false

@@ -158,6 +158,22 @@ export class Actions {
     $('.primary',actions).focus()
   }
 
+  // Resolves to 'save', 'discard' or, when the dialog is dismissed, false.
+  unsaved(notes) {
+    return new Promise(resolve => {
+      let answer = false
+      const panel = modal('Save your changes?','unsaved',() => resolve(answer))
+      const choose = value => () => {answer = value;closeModal()}
+      const names = notes.slice(0,5).map(note => '“'+nameOf(note.path)+'”').join(', ')
+        + (notes.length > 5 ? ' and '+(notes.length-5)+' more' : '')
+      const save = button('Save',choose('save'),'btn primary','Save')
+      panel.append(div('modal-form',message(names+(notes.length > 1 ? ' have' : ' has')+' unsaved changes.'),
+        div('modal-footer',button('Cancel',closeModal,'btn secondary','Cancel'),
+          button('Don’t save',choose('discard'),'btn quiet danger','Don’t save'),save)))
+      save.focus()
+    })
+  }
+
   // Every menu for a file offers this; a layout has no text to copy.
   copyCommand(path) {
     return isLayout(path) || this.ws.access(path) === 'off' ? []
@@ -299,7 +315,8 @@ export class Actions {
       null,
       ['x','Close tab',() => ws.closeTab(p,t),'Ctrl+W'],
       ['files','Close other tabs',p.tabs.length>1 ? async () => {
-        if (await ws.flush()) for (const other of [...p.tabs]) if (other !== t) await ws.closeTab(p,other)
+        if (!await ws.flush()) return
+        for (const other of [...p.tabs]) if (other !== t && await ws.closeTab(p,other) === false) return
       } : null],
       ...(ws.panes.length>1 ? [['columns-2','Merge panes',() => ws.merge()]] : []),
     ],'left')

@@ -196,7 +196,8 @@ export class Shell {
         this.toolbar()
         if (focused) this.toolbarGrip.focus()
       }
-      if ('statusBar' in changes || 'wordCount' in changes) this.saveState()
+      if ('autoSave' in changes) this.ws.saveWaiting()
+      if (['statusBar','wordCount','autoSave'].some(key => key in changes)) this.saveState()
       if (['textAlign','imageAlign','tableAlign','diagramAlign'].some(key => key in changes)) this.updateToolbar()
       const modeKeys = ['pageView','lineNumbers','noteLineNumbers','wrap','highlightLine','tabSize','spellcheck','autoPair']
       if (modeKeys.some(key => key in changes)) for (const t of this.ws.tabs) configureMode(t)
@@ -1457,17 +1458,31 @@ export class Shell {
       return
     }
     const pending = dirty || saving || error
-    const mark = virtual && !pending ? icon('book-open',14) : span(pending ? 'save-dot pending' : 'save-dot')
+    const {autoSave} = ws.prefs
+    // Without autosave a note can stay unsaved for a while, so its dot does not blink.
+    const mark = virtual && !pending ? icon('book-open',14)
+      : span('save-dot' + (pending ? ' pending' : '') + (autoSave || saving || error ? '' : ' still'))
     const saveLabel = ws.markdown ? 'Save note' : 'Save file'
     const saved = button(error ? 'Resolve save problem' : saveLabel,() => ws.save(note,true),
       'save-indicator' + (error ? ' problem' : ''),mark,
-      error ? 'Unsaved' : saving ? 'Saving…' : dirty ? 'Editing' : virtual ? 'Guide' : 'Saved')
+      error ? 'Unsaved' : saving ? 'Saving…' : dirty ? (autoSave ? 'Editing' : 'Unsaved') : virtual ? 'Guide' : 'Saved')
     saved.dataset.tip = error?.message || (virtual ? 'Save guide to this vault' : keys(saveLabel+'  Ctrl+S'))
     if (!ws.writable && !error) {
       saved.disabled = true
       saved.textContent = saved.dataset.tip = 'Read-only'
       saved.setAttribute('aria-label','Read-only')
     }
+    const auto = button('Autosave',() => {
+      const change = {autoSave:!ws.prefs.autoSave}
+      ws.setPreferences(change)
+      this.preferences(change)
+      ws.remember()
+      ws.view?.focus()
+    },'autosave-toggle' + (autoSave ? ' on' : ''),icon(autoSave ? 'save' : 'save-off',14),
+      span('autosave-label',autoSave ? 'Autosave on' : 'Autosave off'))
+    auto.setAttribute('role','switch')
+    auto.setAttribute('aria-checked',String(autoSave))
+    auto.dataset.tip = autoSave ? 'Autosave is on · click to turn off' : 'Autosave is off · click to turn on'
     const mode = ws.markdown ? button('Toggle Markdown source',() => ws.mode(),'view-mode',
       icon(ws.active.source?'code':ws.prefs.pageView?'book-open':'pencil-line',14),
       ws.active.source?'Source':ws.prefs.pageView?'Page view':'Live preview')
@@ -1508,7 +1523,7 @@ export class Shell {
     const zoom = div('zoom-group',reset,level,ws.paged(ws.active) && fit)
     status.replaceChildren(crumbs,div('flex-space'),...chips,zoom,...(ws.prefs.wordCount && ws.markdown ? [words] : []),lines,
       // The chip already says that an outside note is read-only.
-      ...(outside && !ws.writable && !error ? [] : [saved]),caret,mode)
+      ...(ws.writable ? [auto] : []),...(outside && !ws.writable && !error ? [] : [saved]),caret,mode)
     this.zoomState()
     this.position()
     if (count) this.stats()

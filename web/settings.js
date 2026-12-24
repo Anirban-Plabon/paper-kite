@@ -368,6 +368,7 @@ export class Settings {
         this.toggle('Show line numbers','noteLineNumbers'),
         this.toggle('Highlight current line','highlightLine')),
       segment('Writing',
+        searchable(this.toggle('Autosave','autoSave'),'auto save saving'),
         this.toggle('Numbered headings','numberedHeadings'),
         this.toggle('Check spelling','spellcheck'),
         this.toggle('Smart paste','smartPaste'),

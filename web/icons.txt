@@ -27,3 +27,5 @@ scan
 case-sensitive whole-word regex text-cursor brush-cleaning
 lock
 lock-open
+save
+save-off

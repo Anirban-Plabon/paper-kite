@@ -45,7 +45,7 @@ export const defaults = {
   navigationButtons:true, favoriteButton:true, modeButton:false, pageViewButton:true, exportButton:true,
   findButton:false, splitButton:true, colorModeButton:false, cleanupButton:true,
   toolbar:true, statusBar:true, toolbarSide:'top', lineNumbers:true, extensions:false,
-  smartPaste:true, autoPair:true, pageView:false, enterPageBreak:false, paperSize:'a4', pageMargin:20, pageZoom:'fit',
+  autoSave:false, smartPaste:true, autoPair:true, pageView:false, enterPageBreak:false, paperSize:'a4', pageMargin:20, pageZoom:'fit',
 }
 
 export const isHex = value => typeof value === 'string' && /^#[0-9a-f]{6}$/i.test(value)
