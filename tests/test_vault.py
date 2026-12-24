@@ -248,6 +248,20 @@ class VaultTest(unittest.TestCase):
             VaultError, self.vault.import_image, "Work/model.py", "sample.PNG", b"abc"
         )
 
+    def test_search_one_folder(self):
+        for path in ("Work/Plan.md", "Work/Deep/Inner.md", "Workshop/Other.md", "Top.md"):
+            file = self.root / path
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text("needle #tagged")
+        found = lambda **args: {m["path"] for m in self.vault.search(**args)}  # noqa: E731
+        self.assertEqual(len(found(query="needle")), 4)
+        inside = {"Work/Plan.md", "Work/Deep/Inner.md"}
+        self.assertEqual(found(query="needle", folder="Work"), inside)
+        self.assertEqual(found(tag="tagged", folder="Work"), inside)
+        # The folder's own name does not match every file in it.
+        self.assertEqual(found(query="work", folder="Work"), set())
+        self.assertEqual(found(query="deep", folder="Work"), {"Work/Deep/Inner.md"})
+
     def test_gds_is_read_only_searchable_by_name_and_moves_without_conversion(self):
         data = (Path(__file__).parent / "samples/layout.gds.in").read_bytes()
         file = self.root / "Chip.GDS"

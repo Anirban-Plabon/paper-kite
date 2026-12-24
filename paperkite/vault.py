@@ -739,18 +739,22 @@ class Vault:
                     continue
         return [{"tag": tag, "count": counts[tag]} for tag in sorted(counts)]
 
-    def search(self, query: str = "", tag: str = "") -> list[dict]:
+    def search(self, query: str = "", tag: str = "", folder: str = "") -> list[dict]:
+        """Find files by name or content, optionally only those inside one folder."""
         query = query.strip().casefold()
         tag = tag.lower()
         titles, matches = [], []
-        for file, folder, _ in self._walk():
-            if folder or (tag and file.suffix.lower() not in NOTE_TYPES):
+        inside = folder + "/" if folder else ""
+        for file, is_folder, _ in self._walk():
+            if is_folder or (tag and file.suffix.lower() not in NOTE_TYPES):
                 continue
             path = self._relative(file)
+            if not path.startswith(inside):
+                continue
             try:
                 if tag and tag not in self._indexed(file).tags:
                     continue
-                if query in path.casefold():
+                if query in path[len(inside) :].casefold():
                     titles.append({"path": path})
                     if len(titles) >= 100:
                         break

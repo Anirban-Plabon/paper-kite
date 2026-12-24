@@ -1955,7 +1955,6 @@ class DesktopTest(unittest.TestCase):
         plan.write_text("plan")
         os.utime(other, (1, 1))
         self.start()
-        self.visible(".autosave-toggle[aria-checked=false]")
         self.mouse(".cm-content .cm-line:last-child")
         self.key(Qt.Key_End, Qt.ControlModifier)
         self.type(" one")
@@ -1977,13 +1976,71 @@ class DesktopTest(unittest.TestCase):
         self.until(lambda: (self.vault / "Moved.md").exists())
         self.assertEqual("plan one", plan.read_text())
         # Turning autosave on saves what was waiting, then follows typing. The choice is kept.
-        self.mouse(".autosave-toggle")
+        self.assertNotIn("Autosave", self.js("document.querySelector('#status').textContent"))
+        self.key(Qt.Key_Comma, Qt.ControlModifier)
+        self.mouse(".settings-nav [aria-label=Editor]")
+        self.visible("[aria-label=Autosave][aria-checked=false]")
+        self.mouse("[aria-label=Autosave]")
         self.until(lambda: plan.read_text() == "plan one two")
-        self.visible(".autosave-toggle[aria-checked=true]")
+        self.visible("[aria-label=Autosave][aria-checked=true]")
+        self.mouse(".cm-content .cm-line:last-child")
+        self.key(Qt.Key_End, Qt.ControlModifier)
         self.type(" three")
         self.until(lambda: plan.read_text() == "plan one two three")
         prefs = self.config / "preferences.json"
         self.until(lambda: json.loads(prefs.read_text()).get("autoSave") is True)
+
+    def test_long_folder_scrolls_and_searches_alone(self):
+        for folder, count in (("Big", 9), ("Small", 5)):
+            (self.vault / folder).mkdir()
+            for i in range(1, count + 1):
+                (self.vault / folder / f"{folder} {i}.md").write_text(f"needle {i}")
+        (self.vault / "Big/Deep").mkdir()
+        (self.vault / "Big/Deep/Inner.md").write_text("needle inner")
+        (self.vault / "Outer.md").write_text("needle outer")
+        self.start()
+        for folder in ("Small", "Big"):
+            self.mouse(f".tree-row[data-path='{folder}'] .tree-item")
+        self.visible(".tree-files[data-folder=Big]")
+        # Five files fit without a scroller. Of nine, five show, with dots in the sixth place.
+        self.assertEqual(1, self.js("document.querySelectorAll('.tree-files').length"))
+        shown = """(() => {
+          const box = document.querySelector('.tree-files').getBoundingClientRect()
+          return Array.from(document.querySelectorAll('.tree-files .tree-row')).filter(row => {
+            const r = row.getBoundingClientRect()
+            return r.top >= box.top - 1 && r.bottom <= box.bottom + 1
+          }).map(row => row.dataset.path)
+        })()"""
+        self.assertEqual([f"Big/Big {i}.md" for i in range(1, 6)], self.js(shown))
+        lefts = """['.tree-files .tree-row','.tree-row.nested:not(.folder)'].map(s => {
+          const all = Array.from(document.querySelectorAll(s))
+          const r = all[all.length-1].getBoundingClientRect()
+          return [r.left,r.width]
+        })"""
+        first, last = self.js(lefts)
+        self.assertEqual(first, last)
+        self.assertEqual("4 more files", self.js("document.querySelector('.tree-more').dataset.tip"))
+        self.mouse(".tree-more")
+        self.until(lambda: self.js("document.querySelector('.tree-more').style.visibility") == "hidden")
+        self.assertEqual([f"Big/Big {i}.md" for i in range(5, 10)], self.js(shown))
+        # Opening a file redraws the tree and keeps the place.
+        self.mouse(".tree-row[data-path='Big/Big 9.md'] .tree-item")
+        self.visible(".tree-row.current[data-path='Big/Big 9.md']")
+        self.assertIn("Big/Big 9.md", self.js(shown))
+        # The folder menu searches only that folder, with the same popup as Ctrl+K.
+        self.tree_options("Big")
+        self.mouse(".menu [aria-label='Search in folder']")
+        self.visible(".quick .choice")
+        titles = "Array.from(document.querySelectorAll('.quick .choice'), c => c.getAttribute('aria-label'))"
+        self.assertEqual(10, len(self.js(titles)))
+        self.type("needle")
+        self.until(lambda: "Search results in Big" in self.js("document.querySelector('.quick').textContent"))
+        self.assertEqual({"Inner", *(f"Big {i}" for i in range(1, 10))}, set(self.js(titles)))
+        self.key(Qt.Key_A, Qt.ControlModifier)
+        self.type("inner")
+        self.until(lambda: self.js(titles) == ["Inner"])
+        self.key(Qt.Key_Return)
+        self.visible(".tree-row.current[data-path='Big/Deep/Inner.md']")
 
     def test_closing_with_autosave_off_asks_first(self):
         self.autosave(False)

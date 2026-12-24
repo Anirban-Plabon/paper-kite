@@ -15,6 +15,9 @@ import {itemIcon,itemLabel} from './item-style.js'
 import {popup, closePopup, popupOpen,$,$$,button,div,drag,el,icon,iconButton,keys,menu,nameOf,parentOf,rowButton,separator,
   shortcut,showError,span,titleOf,isOutside} from './ui.js'
 
+// An open folder shows this many files at a time and scrolls to the rest.
+const folderFiles = 5
+
 const sourcePatterns = {
   python:/^\s*(?:async\s+)?(?:def|class)\s+([\w\p{L}]+)/u,
   tcl:/^\s*proc\s+(\S+)/,
@@ -453,15 +456,34 @@ export class Shell {
       if (!map.has(parent)) map.set(parent,[])
       map.get(parent).push(entry)
     }
-    const rows = []
     const visit = (parent, level) => {
+      const rows = [], files = []
       for (const entry of map.get(parent) || []) {
-        rows.push(this.treeRow(entry,level))
-        if (entry.folder && ws.expanded.has(entry.path)) visit(entry.path,level+1)
+        (entry.folder ? rows : files).push(this.treeRow(entry,level))
+        if (entry.folder && ws.expanded.has(entry.path)) rows.push(...visit(entry.path,level+1))
       }
+      // The vault root scrolls with the sidebar, so only folders are capped.
+      return rows.concat(parent && files.length > folderFiles ? this.fileScroller(parent,files,level) : files)
     }
-    visit(folder,folder ? folder.split('/').length : 0)
-    return rows
+    return visit(folder,folder ? folder.split('/').length : 0)
+  }
+
+  // A long folder's files in a scrolling box, with dots in the sixth place while more follow.
+  fileScroller(folder, files, level) {
+    const box = div('tree-files',...files)
+    box.dataset.folder = folder
+    box.style.setProperty('--shown',folderFiles)
+    const more = button('Show more files',() => box.scrollBy({top:box.clientHeight,behavior:'smooth'}),
+      'tree-more',icon('ellipsis',16))
+    more.style.setProperty('--indent',Math.min(9,level)*15+'px')
+    const count = () => {
+      const left = Math.round((box.scrollHeight-box.clientHeight-box.scrollTop) / (box.scrollHeight/files.length))
+      more.style.visibility = left > 0 ? '' : 'hidden'
+      more.dataset.tip = left === 1 ? '1 more file' : left + ' more files'
+    }
+    more.dataset.tip = files.length-folderFiles === 1 ? '1 more file' : files.length-folderFiles + ' more files'
+    box.onscroll = count
+    return [box,more]
   }
 
   tree() {
@@ -473,6 +495,7 @@ export class Shell {
       for (const t of ws.tabs) if (!t.layout) redraw(t)
     }
     const scroll = container.scrollTop
+    const scrolled = new Map($$('.tree-files',container).map(box => [box.dataset.folder,box.scrollTop]))
     const favorites = []
     if (ws.favorites.length) {
       const rows = ws.favorites.map(path => this.treeRow({path,folder:false,virtual:ws.notes.get(path)?.virtual},0,true))
@@ -512,6 +535,7 @@ export class Shell {
     if (notice) notice.dataset.tip = ws.readOnly
     container.replaceChildren(...[notice,bar].filter(Boolean),...favorites,heading)
     if (this.settings?.prefs === ws.prefs) this.settings.updateCounts()
+    for (const box of $$('.tree-files',container)) box.scrollTop = scrolled.get(box.dataset.folder) || 0
     container.scrollTop = scroll
     container.oncontextmenu = event => {
       event.preventDefault()
@@ -1472,17 +1496,6 @@ export class Shell {
       saved.textContent = saved.dataset.tip = 'Read-only'
       saved.setAttribute('aria-label','Read-only')
     }
-    const auto = button('Autosave',() => {
-      const change = {autoSave:!ws.prefs.autoSave}
-      ws.setPreferences(change)
-      this.preferences(change)
-      ws.remember()
-      ws.view?.focus()
-    },'autosave-toggle' + (autoSave ? ' on' : ''),icon(autoSave ? 'save' : 'save-off',14),
-      span('autosave-label',autoSave ? 'Autosave on' : 'Autosave off'))
-    auto.setAttribute('role','switch')
-    auto.setAttribute('aria-checked',String(autoSave))
-    auto.dataset.tip = autoSave ? 'Autosave is on · click to turn off' : 'Autosave is off · click to turn on'
     const mode = ws.markdown ? button('Toggle Markdown source',() => ws.mode(),'view-mode',
       icon(ws.active.source?'code':ws.prefs.pageView?'book-open':'pencil-line',14),
       ws.active.source?'Source':ws.prefs.pageView?'Page view':'Live preview')
@@ -1523,7 +1536,7 @@ export class Shell {
     const zoom = div('zoom-group',reset,level,ws.paged(ws.active) && fit)
     status.replaceChildren(crumbs,div('flex-space'),...chips,zoom,...(ws.prefs.wordCount && ws.markdown ? [words] : []),lines,
       // The chip already says that an outside note is read-only.
-      ...(ws.writable ? [auto] : []),...(outside && !ws.writable && !error ? [] : [saved]),caret,mode)
+      ...(outside && !ws.writable && !error ? [] : [saved]),caret,mode)
     this.zoomState()
     this.position()
     if (count) this.stats()

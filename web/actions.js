@@ -199,6 +199,7 @@ export class Actions {
     const options = folder ? [
       ['file-plus','New note',unless(() => this.create(false,path))],
       ['folder-plus','New folder',unless(() => this.create(true,path))],
+      ...(path ? [['search','Search in folder',() => this.search('','',path)]] : []),
     ] : [
       [fileIcon(path),isNote(path) ? 'Open note' : 'Open file',() => ws.open(path)],
       ['columns-2','Open in split',() => ws.split(path)],
@@ -459,15 +460,16 @@ export class Actions {
   }
 
   palette() { this.quick('command') }
-  search(query='',tag='') { this.quick('search',query,tag) }
+  search(query='',tag='',folder='') { this.quick('search',query,tag,folder) }
   newTab() { this.quick('tab') }
 
-  quick(kind,query='',tag='') {
+  // A folder limits the search to the files inside it and its subfolders.
+  quick(kind,query='',tag='',folder='') {
     const ws = this.ws
     let task = 0, timer
     const command = kind === 'command', tab = kind === 'tab'
     const prompt = command ? 'Type a command…' : tab ? 'Open or create a note…' :
-      tag ? 'Search in #' + tag + '…' : 'Search filenames and contents…'
+      tag ? 'Search in #' + tag + '…' : folder ? 'Search in ' + nameOf(folder) + '…' : 'Search filenames and contents…'
     const panel = modal('','quick',() => {clearTimeout(timer); task++})
     const input = field(prompt,query,'quick-input')
     const list = div('quick-list')
@@ -500,7 +502,8 @@ export class Actions {
       }
       let matches = [], chooseFirst = false
       if (!tag && !text) {
-        matches = ws.entries.filter(e => !e.folder).sort((a,b) => b.modified-a.modified).slice(0,30)
+        matches = ws.entries.filter(e => !e.folder && (!folder || e.path.startsWith(folder+'/')))
+          .sort((a,b) => b.modified-a.modified).slice(0,30)
       } else {
         // Don't open a stale selection if Enter is pressed while disk search is pending.
         list.replaceChildren(div('menu-label','Searching…'))
@@ -515,7 +518,7 @@ export class Actions {
           if (id !== task) return
           await ws.flush()
           if (id !== task) return
-          matches = await request('search',{query:text,tag})
+          matches = await request('search',{query:text,tag,folder})
         } catch (error) {
           if (id === task) list.replaceChildren(div('no-results',error.message))
           return
@@ -527,11 +530,11 @@ export class Actions {
         () => ws.open(path,{line}),null,snippet || parentOf(path) || ws.name])
       if ((tab || (!choices.length && !tag)) && !isLayout(text)) {
         const create = ['file-plus', text ? 'Create “'+text+'”':'New note',
-          () => text ? ws.create(ws.directory,text) : this.create(false)]
+          () => text ? ws.create(folder || ws.directory,text) : this.create(false)]
         if (!text) choices.unshift(create)
         else choices.push(create)
       }
-      render(choices,tag ? '#' + tag : text ? 'Search results' : 'Recent files')
+      render(choices,tag ? '#' + tag : (text ? 'Search results' : 'Recent files') + (folder ? ' in ' + folder : ''))
       if (chooseFirst && matches.length) $('.choice',list)?.click()
     }
     input.oninput = refresh
