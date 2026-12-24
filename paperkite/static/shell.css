@@ -594,6 +594,7 @@ body.keyboard #toolbar .tool.insert:focus {
 #toolbar[data-side=top] { padding-left: var(--frame) }
 #toolbar[data-side=top] .toolbar-grip { margin-right: 4px }
 #toolbar[data-side=top] .i-pilcrow { display: none }
+#toolbar .diagram-type .type-name { margin: 0 5px 0 7px }
 #toolbar[data-side=left] { grid-area: 2 / 1; border-right: 1px solid var(--line) }
 #toolbar[data-side=right] { grid-area: 2 / 3; border-left: 1px solid var(--line) }
 #toolbar[aria-orientation=vertical] {

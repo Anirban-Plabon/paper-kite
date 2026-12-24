@@ -1133,7 +1133,9 @@ class DesktopTest(unittest.TestCase):
         self.hover(".media-cell .preview-content")
         self.mouse(".media-cell .add-beside")
         self.mouse(".menu .choice:nth-child(2)")
-        self.visible(".media-cell.editing:nth-child(2) .block-input")
+        self.visible(".diagram-picker")
+        self.key(Qt.Key_Return)
+        self.visible(".media-cell:nth-child(2) .label-input")
         self.until(lambda: note.read_text().count("```mermaid") == 3)
         text = note.read_text()
         self.assertLess(text.index("A --> B"), text.index("Idea --> Draft"))
@@ -1886,6 +1888,181 @@ class DesktopTest(unittest.TestCase):
         self.key(Qt.Key_Return, Qt.ControlModifier)
         self.until(lambda: "$$\na+b\n$$" in sample.read_text())
 
+    def test_flowchart_text_is_edited_on_the_drawing(self):
+        note = self.vault / "Flow.md"
+        head = "# Flow\n\n```mermaid width=500\nflowchart LR\n  %% keep\n"
+        tail = "\n```\n\nAfter.\n"
+        note.write_text(
+            head + "  Idea --> Draft[First draft] -->|ok| Done\n  subgraph Team work\n    Done\n  end" + tail
+        )
+        self.start()
+        self.visible(".md-mermaid.labeled svg")
+        self.mouse(".node[id*='flowchart-Idea']")
+        self.visible(".label-input")
+        self.assertEqual("Idea", self.js("document.activeElement.value"))
+        field = "(node => {const {left,right,top,bottom} = node.getBoundingClientRect(); return [(left+right)/2,(top+bottom)/2]})"
+        for a, b in zip(
+            self.js(field + "(document.querySelector('.label-editor'))"),
+            self.js(field + "(document.querySelector('.node[id*=\"flowchart-Idea\"]'))"),
+        ):
+            self.assertAlmostEqual(a, b, delta=2)
+        # The note and the drawing follow the typing, and the field stays open.
+        self.type('Say "go" (now)')
+        self.until(lambda: 'Idea["Say #quot;go#quot; (now)"] --> Draft[First draft]' in note.read_text())
+        drawn = "document.querySelector('.md-mermaid .preview-content svg').textContent"
+        self.until(lambda: 'Say "go" (now)' in self.js(drawn))
+        self.assertEqual('Say "go" (now)', self.js("document.activeElement.value"))
+        self.assertIn("Flowchart", self.js("document.querySelector('.diagram-type').innerText"))
+        # Once redrawn, the box fits the text and the field covers no more than the box.
+        self.until(
+            lambda: self.js(
+                "document.querySelector('.label-editor').offsetWidth <= 4 +"
+                "document.querySelector('.node[id*=\"flowchart-Idea\"]').getBoundingClientRect().width"
+            )
+        )
+        # Tab goes to the next box and Escape puts its text back.
+        self.key(Qt.Key_Tab)
+        self.until(lambda: self.js("document.activeElement.value") == "First draft")
+        self.type("Mistake")
+        self.until(lambda: "Mistake" in note.read_text())
+        self.key(Qt.Key_Escape)
+        self.until(lambda: "Mistake" not in note.read_text())
+        self.assertFalse(self.js("!!document.querySelector('.label-input')"))
+        # A cancelled edit leaves nothing to undo: this takes back the first box.
+        self.key(Qt.Key_Z, Qt.ControlModifier)
+        self.until(lambda: "  Idea --> Draft" in note.read_text())
+        self.key(Qt.Key_Z, Qt.ControlModifier | Qt.ShiftModifier)
+        self.until(lambda: "(now)" in note.read_text())
+        self.until(lambda: "(now)" in self.js(drawn))
+        # Labels of arrows and groups.
+        self.until(lambda: "Mistake" not in self.js(drawn))
+        self.mouse(".md-mermaid .edgeLabel [data-id^='L_Draft']")
+        self.until(lambda: self.js("document.activeElement.value") == "ok")
+        self.type("approved")
+        self.key(Qt.Key_Return)
+        self.until(lambda: "-->|approved| Done" in note.read_text())
+        self.until(lambda: "approved" in self.js(drawn))
+        self.mouse(".md-mermaid .cluster-label")
+        self.until(lambda: self.js("document.activeElement.value") == "Team work")
+        self.type("The team")
+        self.key(Qt.Key_Return)
+        expected = (
+            head + '  Idea["Say #quot;go#quot; (now)"] --> Draft[First draft] -->|approved| Done\n'
+            '  subgraph "The team"\n    Done\n  end' + tail
+        )
+        self.until(lambda: note.read_text() == expected)
+        # Emptying the label of an arrow removes it.
+        self.until(lambda: "The team" in self.js(drawn))
+        self.mouse(".md-mermaid .edgeLabel [data-id^='L_Draft']")
+        self.visible(".label-input")
+        self.key(Qt.Key_Delete)
+        self.key(Qt.Key_Return)
+        self.until(lambda: "Draft[First draft] --> Done" in note.read_text())
+        # Each label is one step for Undo, however long the typing took.
+        self.key(Qt.Key_Z, Qt.ControlModifier)
+        self.until(lambda: note.read_text() == expected)
+        self.key(Qt.Key_Z, Qt.ControlModifier)
+        self.until(lambda: note.read_text() == expected.replace('"The team"', "Team work"))
+        self.key(Qt.Key_Z, Qt.ControlModifier)
+        self.key(Qt.Key_Z, Qt.ControlModifier)
+        self.until(lambda: "  Idea --> Draft[First draft] -->|ok| Done" in note.read_text())
+        # Undo in the toolbar takes back what is being typed.
+        self.until(lambda: "First draft" in self.js(drawn) and 'Say "go"' not in self.js(drawn))
+        self.mouse(".node[id*='flowchart-Draft']")
+        self.visible(".label-input")
+        self.type("Oops")
+        self.until(lambda: "Oops" in note.read_text())
+        self.mouse("#toolbar [data-action=undo]")
+        self.until(lambda: "Draft[First draft] -->|ok| Done" in note.read_text())
+        self.assertFalse(self.js("!!document.querySelector('.label-input')"))
+
+    def test_flowchart_clicks_outside_text_and_unusual_notation_open_the_source(self):
+        note = self.vault / "Source.md"
+        text = (
+            "# Source\n\n```mermaid\nflowchart LR\n  A[One] ---> B[Two]\n```\n\n"
+            "```mermaid\nflowchart LR\n  C@{ shape: rect, label: Three } --> D\n```\n"
+        )
+        note.write_text(text)
+        self.start()
+        self.until(lambda: self.js("document.querySelectorAll('.md-mermaid .preview-content svg').length") == 2)
+        self.visible(".md-mermaid.labeled")
+        self.assertEqual(1, self.js("document.querySelectorAll('.md-mermaid.labeled').length"))
+        self.mouse(".node[id*='flowchart-D']")
+        self.visible(".md-mermaid.editing .block-input")
+        self.assertFalse(self.js("!!document.querySelector('.label-input')"))
+        self.key(Qt.Key_Escape)
+        # The middle of the first diagram is its arrow.
+        self.mouse(".md-mermaid.labeled .preview-content")
+        self.visible(".md-mermaid.labeled.editing .block-input")
+        # With the source open, a box selects its text there.
+        self.mouse(".labeled .node[id*='flowchart-B']")
+        self.assertEqual(
+            "Two",
+            self.js(
+                "(i => i.value.slice(i.selectionStart,i.selectionEnd))(document.activeElement)"
+            ),
+        )
+        # Leaving a label by clicking in the note keeps what was typed.
+        self.key(Qt.Key_Escape)
+        self.mouse(".labeled .node[id*='flowchart-A']")
+        self.visible(".label-input")
+        self.type("Start")
+        self.mouse(".cm-line")
+        self.until(lambda: not self.js("!!document.querySelector('.label-input')"))
+        self.until(lambda: note.read_text() == text.replace("A[One]", "A[Start]"))
+
+    def test_diagram_types_from_the_picker_slash_menu_and_toolbar(self):
+        self.start()
+        note = self.create("Types")
+        self.type("/mermaid")
+        self.visible(".block-choice")
+        self.key(Qt.Key_Return)
+        self.visible(".diagram-picker")
+        self.assertEqual(12, self.js("document.querySelectorAll('.diagram-choice').length"))
+        # Escape leaves the note as it was.
+        self.key(Qt.Key_Escape)
+        self.assertFalse(self.js("!!document.querySelector('.diagram-picker')"))
+        self.assertNotIn("```", note.read_text())
+        self.type("/mermaid")
+        self.visible(".block-choice")
+        self.key(Qt.Key_Return)
+        self.visible(".diagram-picker")
+        self.key(Qt.Key_Return)
+        self.until(lambda: self.js("document.activeElement.value") == "Idea")
+        self.key(Qt.Key_Escape)
+        # An untouched example changes type in place.
+        self.hover(".md-mermaid .preview-content")
+        self.mouse(".md-mermaid .edit-block")
+        self.mouse(".diagram-type")
+        self.visible(".diagram-picker .diagram-choice.current")
+        self.key(Qt.Key_Right)
+        self.key(Qt.Key_Return)
+        self.visible(".md-mermaid.editing .block-input")
+        self.until(lambda: "sequenceDiagram" in note.read_text())
+        self.assertNotIn("flowchart", note.read_text())
+        self.assertIn("Sequence", self.js("document.querySelector('.diagram-type').innerText"))
+        # An edited one stays, and the new diagram goes below it.
+        self.type("sequenceDiagram")
+        self.key(Qt.Key_Return)
+        self.type("A->>B: Mine")
+        self.until(lambda: "A->>B: Mine" in note.read_text())
+        self.mouse(".diagram-type")
+        self.visible(".diagram-picker")
+        self.assertIn("below", self.js("document.querySelector('.diagram-picker').innerText"))
+        self.key(Qt.Key_P)
+        self.key(Qt.Key_Return)
+        self.until(lambda: "pie title" in note.read_text())
+        text = note.read_text()
+        self.assertLess(text.index("A->>B: Mine"), text.index("pie title"))
+        self.assertEqual(2, text.count("```mermaid"))
+        self.visible(".md-mermaid.editing .block-input")
+        self.key(Qt.Key_Escape)
+        self.type("/gantt")
+        self.visible(".block-choice")
+        self.key(Qt.Key_Return)
+        self.until(lambda: "dateFormat" in note.read_text())
+        self.assertFalse(self.js("!!document.querySelector('.diagram-picker')"))
+
     def test_inline_math_and_mermaid_from_slash_and_palette(self):
         self.start()
         note = self.create("Inline")
@@ -1908,8 +2085,14 @@ class DesktopTest(unittest.TestCase):
         self.key(Qt.Key_P, Qt.ControlModifier | Qt.ShiftModifier)
         self.type("Insert Mermaid diagram")
         self.key(Qt.Key_Return)
-        self.visible(".md-mermaid.editing .block-input")
+        self.visible(".diagram-picker")
         self.assertFalse(self.js("!!document.querySelector('.modal')"))
+        self.key(Qt.Key_Return)
+        self.visible(".md-mermaid .label-input")
+        self.key(Qt.Key_Escape)
+        self.hover(".md-mermaid .preview-content")
+        self.mouse(".md-mermaid .edit-block")
+        self.visible(".md-mermaid.editing .block-input")
         self.type("no such diagram")
         self.visible(".md-mermaid .preview-error")
         self.key(Qt.Key_A, Qt.ControlModifier)
@@ -1927,6 +2110,8 @@ class DesktopTest(unittest.TestCase):
         self.until(lambda: "```mermaid\nflowchart LR\nStart --> Result\n```" in note.read_text())
         self.assertFalse(self.js("!!document.querySelector('.block-input,.modal')"))
         self.assertIn("$$\nx^{3}\n$$", note.read_text())
+        # Qt reports a pointer only when it moves, and this diagram is centered on the last one.
+        self.hover(".md-math .preview-content")
         self.hover(".md-mermaid .preview-content")
         self.mouse(".md-mermaid .edit-block")
         self.type("graph TD")

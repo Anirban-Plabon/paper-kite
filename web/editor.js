@@ -221,7 +221,7 @@ export function createEditor(parent, note, tab, hooks, prefs) {
   tab.view = view
   for (const event of ['focusin','focusout','keyup','click']) {
     view.dom.addEventListener(event,e => {
-      if (e.target.closest('.block-input')) hooks.cursor(view)
+      if (e.target.closest('.block-input,.label-input')) hooks.cursor(view)
     })
   }
   view.contentDOM.addEventListener('click',event => {

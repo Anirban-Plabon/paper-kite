@@ -8,6 +8,8 @@ import {configureMode,redraw} from './editor.js'
 import {noteDragging} from './note-drag.js'
 import {highlightAt,highlightColors} from './markdown.js'
 import {applyTheme,fonts,codeFonts,tagTint} from './theme.js'
+import {diagramType,isUntouched} from './diagram-types.js'
+import {pickDiagram} from './diagram-picker.js'
 import {fileType,fileIcon,isLayout,isNote} from './file-types.js'
 import {Settings} from './settings.js'
 import {backlinksByNote} from './inline.js'
@@ -91,9 +93,11 @@ function activeGrid(view) {
   return grid && grid.view === view ? grid : null
 }
 function activePreview(view) {
-  const block = document.activeElement?.closest('.preview-block.editing')?.preview
+  const block = document.activeElement?.closest('.preview-block.editing,.preview-block.labeling')?.preview
   return block?.view === view ? block : null
 }
+// The kind of diagram in the toolbar. An unknown one keeps the general name.
+const diagramName = block => diagramType(block.input.value)?.name || 'Diagram'
 function cellName(row,col) {
   let name = ''
   for (let n = col+1; n>0; n = Math.floor((n-1)/26)) {
@@ -895,10 +899,25 @@ export class Shell {
     const grid = this.toolbarGrid = activeGrid(ws.view)
     toggleClass(toolbar,'editing-table',grid)
     toolbar.onmousedown = event => event.preventDefault()
+    const control = (id,cls='') => {
+      const [symbol,title,tip] = toolbarItems(id)
+      const node = iconButton(symbol,title,() => format(ws.view,id),'tool ' + cls,17)
+      node.dataset.tip = tip
+      node.dataset.action = id
+      return node
+    }
+    const history = div('row undo-group',control('undo'),control('redo'),separator())
     const block = this.toolbarPreview = activePreview(ws.view)
     if (block) {
       const [,symbol,title] = blocks.find(([id]) => id === block.kind)
-      toolbar.append(div('active-block',icon(symbol,16),title),div('flex-space'))
+      if (block.kind === 'mermaid') {
+        const type = button('Diagram type',(event,target) => this.changeDiagram(block,target),
+          'tool diagram-type',icon(symbol,16),span('type-name',diagramName(block)),icon('chevron-down',14))
+        type.dataset.tip = 'Diagram type'
+        type.setAttribute('aria-haspopup','menu')
+        toolbar.append(history,type)
+      } else toolbar.append(div('active-block',icon(symbol,16),title))
+      toolbar.append(div('flex-space'))
       if (block.kind === 'mermaid') {
         const value = currentAlignment(ws.view.state)
         const place = button('Diagram alignment',(event,target) => menu(target,['left','center','right'].map(option =>
@@ -911,21 +930,14 @@ export class Shell {
         button('Copy source',() => block.copySource().catch(showError),'tool copy-block',
           icon('copy',15),span('insert-label','Copy source')),separator(),
         iconButton('trash-2','Remove block',() => block.remove(),'tool',16))
+      this.updateToolbar()
       return
-    }
-    const control = (id,cls='') => {
-      const [symbol,title,tip] = toolbarItems(id)
-      const node = iconButton(symbol,title,() => format(ws.view,id),'tool ' + cls,17)
-      node.dataset.tip = tip
-      node.dataset.action = id
-      return node
     }
     const options = (target, list) => menu(target,list.map(([id,symbol,title]) =>
       [symbol,title,() => format(ws.view,id)]),'left')
     const type = button(grid ? 'Table menu' : 'Block type',(e,t) => grid ? grid.options(t) :
       options(t,blocks.filter(([id]) => id === 'text' || /^h\d/.test(id))),
       'tool block-type',icon('pilcrow',16),span('type-name','Text'),icon('chevron-down',14))
-    const history = div('row undo-group',control('undo'),control('redo'),separator())
     toolbar.append(history,type,separator(),control('bold'),control('italic'),control('strike','strike-tool'),
       control('inline'),this.highlighter())
     if (grid) {
@@ -946,6 +958,15 @@ export class Shell {
       toolbar.lastChild.setAttribute('aria-haspopup','menu')
     }
     this.updateToolbar()
+  }
+
+  async changeDiagram(block, target) {
+    const current = diagramType(block.input.value)
+    const type = await pickDiagram(target,{current,
+      title:isUntouched(block.input.value) ? 'Diagram type' : 'New diagram below'})
+    if (type && block.root.isConnected) block.useType(type)
+    else if (block.labels?.session) block.labels.session.input.focus({preventScroll:true})
+    else if (block.root.classList.contains('editing')) block.input.focus({preventScroll:true})
   }
 
   // A click applies the last color used. Pointing at the button offers the others.
@@ -1016,8 +1037,16 @@ export class Shell {
     if (!view || $('#toolbar').hidden) return
     const state = view.state
     const preview = activePreview(view)
+    // A menu of the diagram's own tools takes the focus only while it is open.
+    if (!preview && this.toolbarPreview?.root.isConnected && popupOpen()) return
     if (preview !== this.toolbarPreview) return this.toolbar()
-    if (preview) return
+    if (preview) {
+      if (preview.kind !== 'mermaid') return
+      $('#toolbar .type-name').textContent = diagramName(preview)
+      $('#toolbar [data-action=undo]').disabled = !undoDepth(state)
+      $('#toolbar [data-action=redo]').disabled = !redoDepth(state)
+      return
+    }
     const grid = activeGrid(view)
     if (grid !== this.toolbarGrid || (grid && !$('#toolbar').contains(grid.actions))) {
       return this.toolbar()
@@ -1315,7 +1344,7 @@ export class Shell {
     const block = activePreview(view)
     if (block) {
       const offset = block.raw.includes('\n') ? block.raw.indexOf('\n')+1 : block.raw.indexOf('$$')+2
-      const pos = view.posAtDOM(block.root) + offset + block.input.selectionStart
+      const pos = view.posAtDOM(block.root) + offset + block.caret
       const line = view.state.doc.lineAt(Math.min(view.state.doc.length,pos))
       current.textContent = 'Ln ' + line.number + ', Col ' + (pos-line.from+1)
       return

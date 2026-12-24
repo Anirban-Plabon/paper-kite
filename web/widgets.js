@@ -1,46 +1,15 @@
 import {WidgetType} from '@codemirror/view'
 import katex from 'katex'
-import DOMPurify from 'dompurify'
 import {request, copy} from './bridge.js'
-import {isolateHistory} from '@codemirror/commands'
+import {isolateHistory, undo} from '@codemirror/commands'
 import {imageWidth, diagramWidth, FENCE, blockSource, itemAlignment, plainItem, alignedItem, rowSource, ROW_LIMIT} from './markdown.js'
 import {chooseImage} from './format.js'
+import {renderDiagram} from './diagram.js'
+import {DiagramLabels} from './diagram-labels.js'
+import {pickDiagram} from './diagram-picker.js'
+import {diagramType, isUntouched} from './diagram-types.js'
 import {clamp} from './table-model.js'
 import {el, div, span, button, icon, iconButton, drag, field, formDialog, toast, menu, shortcut} from './ui.js'
-
-let diagramLoader
-let diagramId = 0
-
-function mermaid() {
-  if (!diagramLoader) diagramLoader = new Promise((resolve, reject) => {
-    const script = el('script')
-    script.src = 'mermaid.js'
-    script.onload = () => window.mermaid ? resolve(window.mermaid) : reject(Error('Mermaid could not start.'))
-    script.onerror = () => reject(Error('The offline diagram library could not be loaded.'))
-    document.head.append(script)
-  })
-  return diagramLoader
-}
-
-export async function renderDiagram(source) {
-  const lib = await mermaid()
-  const root = document.documentElement
-  const styles = getComputedStyle(root)
-  const color = token => styles.getPropertyValue('--' + token).trim()
-  lib.initialize({startOnLoad:false, securityLevel:'strict', htmlLabels:false,
-    suppressErrorRendering:true, maxTextSize:50000, fontFamily:'Inter, sans-serif',
-    theme:'base',
-    themeVariables:{darkMode:root.style.colorScheme === 'dark', background:color('base'),
-      primaryColor:color('sky-bg'),primaryTextColor:color('ink'),
-      primaryBorderColor:color('accent-line'),lineColor:color('soft'),
-      secondaryColor:color('lilac-bg'),tertiaryColor:color('butter-bg'),
-      textColor:color('ink'),edgeLabelBackground:color('base'),fontFamily:'Inter, sans-serif'}})
-  const {svg} = await lib.render('kiteGraph' + ++diagramId, source)
-  // Drop external links and interactive hooks even when enabled in diagram source.
-  const fragment = DOMPurify.sanitize(svg, {USE_PROFILES:{svg:true,svgFilters:true},
-    ADD_TAGS:['style'], FORBID_TAGS:['a','foreignObject','image','script','use'], RETURN_DOM_FRAGMENT:true})
-  return fragment
-}
 
 // Show a diagram at its saved width, or at its natural width, never wider
 // than the space it has.
@@ -320,6 +289,7 @@ class InlinePreview {
     this.root.preview = this
     if (align && !options.locate) this.root.dataset.place = align
     this.content = div('preview-content')
+    this.labels = !math && !view.state.readOnly ? new DiagramLabels(this) : null
     const drawn = !math && body.trim() && diagrams.get(diagramKey(body))
     if (drawn) {
       const result = div('',drawn.cloneNode(true))
@@ -335,8 +305,14 @@ class InlinePreview {
     this.editButton = iconButton('pencil','Edit ' + (math ? 'math' : 'diagram'),() => this.edit(),'edit-block',math ? 15 : 14)
     const copyButton = iconButton('copy','Copy '+(math ? 'equation' : 'diagram')+' source',
       () => this.copySource(),math ? 'edit-block copy-preview' : '',math ? 15 : 14)
-    this.content.onclick = () => {
-      if (!this.root.classList.contains('editing')) this.edit()
+    this.content.onclick = event => {
+      const key = this.labels?.at(event.target)
+      if (!this.root.classList.contains('editing')) return key ? this.labels.open(key) : this.edit()
+      if (!key) return
+      // With the source open, a click on the drawing finds its text there.
+      const {from,to} = this.labels.model.scan.labels.get(key)
+      this.input.focus({preventScroll:true})
+      this.input.setSelectionRange(from,to)
     }
     this.input = el('textarea','block-input code-input')
     this.input.setAttribute('aria-label',label + ' source')
@@ -344,7 +320,7 @@ class InlinePreview {
     this.input.rows = math ? 1 : 3
     this.input.value = body
     this.input.placeholder = math ? 'Enter a LaTeX equation' : 'Enter Mermaid syntax'
-    this.input.oninput = () => this.commit()
+    this.input.oninput = () => { this.commit() }
     this.input.onkeydown = event => {
       if (event.isComposing) return
       if (event.key === 'Tab' && !event.shiftKey) {
@@ -380,6 +356,7 @@ class InlinePreview {
         besideButton(view,this.root,() => this.raw,() => this.at()))
     }
     this.preview()
+    if (drawn) this.labels?.refresh(body).then(() => this.settled())
   }
 
   // Keep this widget mounted: the next render only needs the new width.
@@ -405,13 +382,63 @@ class InlinePreview {
     return this.options.locate ? this.options.locate() : this.view.posAtDOM(this.root)
   }
 
+  // A cursor past the start of a row would turn the whole row into source.
+  start() {
+    return this.options.start ? this.options.start() : this.at()
+  }
+
+  // The position in the block's source being edited, for the status bar.
+  get caret() {
+    return this.labels?.position ?? this.input.selectionStart
+  }
+
+  // Start on a diagram that has just been inserted: on its first box when its text can be
+  // edited in place, or else in its source.
+  begin() {
+    const {root} = this
+    if (diagramType(this.input.value)?.id !== 'flowchart') return this.edit()
+    // Hold the focus while the drawing is made, so that early keys do not land in the note.
+    root.tabIndex = -1
+    root.focus({preventScroll:true})
+    this.starting = true
+    if (this.labels.ready && this.content.querySelector('svg')) this.settled()
+  }
+
+  // The latest source has been drawn and its labels are known.
+  settled() {
+    if (!this.starting) return
+    this.starting = false
+    const {root,labels} = this
+    if (!root.isConnected || document.activeElement !== root) return
+    const [first] = labels.ready ? labels.keys('node') : []
+    if (first) labels.open(first)
+    else this.edit()
+  }
+
+  // Another type replaces an untouched example. Otherwise it starts a new diagram below.
+  useType({sample}) {
+    const {view} = this
+    this.labels?.close()
+    if (isUntouched(this.input.value)) {
+      this.close()
+      this.input.value = sample
+      if (this.commit({annotations:isolateHistory.of('full')})) this.begin()
+      return
+    }
+    const end = this.options.end ? this.options.end() : this.at() + this.raw.length
+    const pos = end+2
+    view.dispatch({changes:{from:end,insert:'\n\n' + diagramSource(sample) + (end === view.state.doc.length ? '\n' : '')},
+      selection:{anchor:pos},scrollIntoView:true,annotations:isolateHistory.of('full'),userEvent:'input'})
+    beginDiagram(view,pos)
+  }
+
   edit() {
     if (this.view.state.readOnly) return
+    this.labels?.close()
     for (const other of this.view.dom.querySelectorAll('.preview-block.editing')) {
       if (other !== this.root) other.preview.close()
     }
-    // A cursor past the start of a row would turn the whole row into source.
-    this.view.dispatch({selection:{anchor:this.options.start ? this.options.start() : this.at()}})
+    this.view.dispatch({selection:{anchor:this.start()}})
     this.root.closest('.media-cell')?.classList.add('editing')
     this.root.closest('.media-row')?.classList.add('wrapping')
     this.root.prepend(this.source)
@@ -440,6 +467,7 @@ class InlinePreview {
   }
 
   close() {
+    this.labels?.finish()
     this.source.remove()
     this.editButton.hidden = false
     this.root.classList.remove('editing')
@@ -464,15 +492,16 @@ class InlinePreview {
     this.view.requestMeasure()
   }
 
-  commit() {
+  // Write the source into the note. False when the note no longer holds this block.
+  commit({annotations = [], userEvent = 'input.type'} = {}) {
     const {view,raw,input,root} = this
     const from = this.at()
     if (view.state.sliceDoc(from,from+raw.length) !== raw) {
       toast('This block changed. Reopen it to edit.')
-      return
+      return false
     }
     const next = blockSource(raw,input.value)
-    if (next === raw) return
+    if (next === raw) return true
     // Keep the original fences and map cursors in other panes to the edit.
     let start = 0, suffix = 0
     const limit = Math.min(raw.length,next.length)
@@ -480,10 +509,24 @@ class InlinePreview {
     while (suffix < limit-start && raw[raw.length-1-suffix] === next[next.length-1-suffix]) suffix++
     this.raw = next
     view.dispatch({changes:{from:from+start,to:from+raw.length-suffix,insert:next.slice(start,next.length-suffix)},
-      userEvent:'input.type'})
-    if (!root.isConnected) return
+      annotations,userEvent})
+    if (!root.isConnected) return false
     this.resize()
     this.preview(true)
+    return true
+  }
+
+  // Undo the last step when it leads back to `source`, so that a cancelled edit leaves no trace.
+  takeBack(source) {
+    const {view} = this, from = this.at(), raw = blockSource(this.raw,source)
+    let step
+    undo({state:view.state,dispatch:tr => step = tr})
+    if (step?.newDoc.sliceString(from,from+raw.length) !== raw) return false
+    this.raw = raw
+    this.input.value = source
+    view.dispatch(step)
+    this.preview(true)
+    return true
   }
 
   preview(typing=false) {
@@ -513,6 +556,8 @@ class InlinePreview {
         content.replaceChildren(icon('circle-alert'),span('',message.slice(0,360)))
       }
       this.view.requestMeasure()
+      await this.labels?.refresh(source)
+      if (this.generation === token) this.settled()
     }
     this.timer = setTimeout(render, typing && kind === 'mermaid' ? 260 : 0)
   }
@@ -586,18 +631,26 @@ export class PreviewBlock extends WidgetType {
   }
 }
 
-const DIAGRAM = FENCE + 'mermaid\nflowchart LR\n  Idea --> Draft --> Review\n' + FENCE
+export const diagramSource = body => FENCE + 'mermaid\n' + body + '\n' + FENCE
+
+// Start on the diagram an edit has just put at `pos`.
+export function beginDiagram(view, pos) {
+  requestAnimationFrame(() => {
+    if (!view.dom.isConnected) return
+    Array.from(view.dom.querySelectorAll('.md-mermaid')).find(node => view.posAtDOM(node) === pos)?.preview?.begin()
+  })
+}
 
 function stale() {
   toast('This block changed. Open it again to edit.')
 }
 
-// Open the source editor of a diagram that an edit has just added to a row.
+// Start on a diagram that an edit has just added to a row.
 function editRowItem(view, from, index) {
   requestAnimationFrame(() => {
     if (!view.dom.isConnected) return
     const row = Array.from(view.dom.querySelectorAll('.media-row-block'),node => node.row).find(r => r?.from === from)
-    row?.cells[index]?.preview?.edit()
+    row?.cells[index]?.preview?.begin()
   })
 }
 
@@ -605,15 +658,17 @@ function addMenu(button, choose) {
   menu(button,[['image','Picture',() => choose('image')],['workflow','Mermaid diagram',() => choose('mermaid')]],'left')
 }
 
-async function newItem(view, choice) {
-  return choice === 'image' ? await chooseImage(view) : DIAGRAM
+async function newItem(view, choice, button) {
+  if (choice === 'image') return chooseImage(view)
+  const type = await pickDiagram(button)
+  return type && diagramSource(type.sample)
 }
 
 // The plus of a lone picture or diagram turns it into a two-item row.
 function besideButton(view, root, raw, locate) {
   const node = iconButton('plus','Add a picture or diagram beside',() => addMenu(node,async choice => {
     try {
-      const item = await newItem(view,choice)
+      const item = await newItem(view,choice,node)
       if (!item || !root.isConnected) return
       const source = raw(), from = locate()
       if (view.state.sliceDoc(from,from+source.length) !== source) return stale()
@@ -722,7 +777,7 @@ class MediaRow {
     if (editable) {
       const count = this.block.items.length
       const add = count < ROW_LIMIT && iconButton('plus','Add a picture or diagram after this one',
-        () => addMenu(add,choice => this.add(choice,index)),'add-beside',15)
+        () => addMenu(add,choice => this.add(choice,index,add)),'add-beside',15)
       const left = iconButton('arrow-left','Move left',() => this.move(index,index-1),'',14)
       const right = iconButton('arrow-right','Move right',() => this.move(index,index+1),'',14)
       left.disabled = index === 0
@@ -765,9 +820,9 @@ class MediaRow {
     this.edit(from => ({from:from+start-1,to:from+start+this.source(index).length}),'delete')
   }
 
-  async add(choice, index) {
+  async add(choice, index, button) {
     try {
-      const item = await newItem(this.view,choice)
+      const item = await newItem(this.view,choice,button)
       if (!item || !this.root.isConnected) return
       const at = this.offset(index) + this.source(index).length
       const from = this.from

@@ -7,6 +7,9 @@ import {context,plan} from './live.js'
 import {copy,request,inBrowser} from './bridge.js'
 import {linkDialog,linkLabel,linkURL,rankNotes} from './links.js'
 import {fileIcon} from './file-types.js'
+import {matchTypes,typeById} from './diagram-types.js'
+import {pickDiagram} from './diagram-picker.js'
+import {beginDiagram,diagramSource} from './widgets.js'
 import {div, el, popup, closePopup, icon, span, button, showError, keys, toast, isOutside, titleOf, parentOf} from './ui.js'
 
 export const blocks = [
@@ -384,8 +387,15 @@ export function format(view, id, color='yellow') {
   else if (id === 'code') {
     const body = view.state.sliceDoc(from,to)
     addBlock(view,FENCE + '\n' + body + '\n' + FENCE,4)
+  } else if (id.startsWith('mermaid:')) insertDiagram(view,typeById(id.slice(8)))
+  else if (id === 'mermaid' && from === to) {
+    pickDiagram(view.coordsAtPos(from) || view.dom).then(type => {
+      if (!view.dom.isConnected) return
+      if (type) insertDiagram(view,type)
+      else view.focus()
+    }).catch(showError)
   } else if (id === 'math' || id === 'mermaid') {
-    const sample = id === 'math' ? 'E = mc^2' : 'flowchart LR\n  Idea --> Draft --> Review --> Publish'
+    const sample = 'E = mc^2'
     const body = view.state.sliceDoc(from,to) || sample
     const opening = id === 'math' ? '$$' : FENCE + 'mermaid'
     const text = blockSource(opening + '\n\n' + (id === 'math' ? '$$' : FENCE),body)
@@ -400,6 +410,14 @@ export function format(view, id, color='yellow') {
     })
   } else return false
   return true
+}
+
+function insertDiagram(view, type) {
+  const pos = addBlock(view,diagramSource(type.sample))
+  if (view.dom.classList.contains('mode-source')) {
+    const anchor = pos + FENCE.length + 'mermaid\n'.length
+    view.dispatch({selection:{anchor,head:anchor+type.sample.length},scrollIntoView:true})
+  } else beginDiagram(view,pos)
 }
 
 let slash = null
@@ -452,6 +470,9 @@ export function updateSlash(update) {
   const query = match[1].toLowerCase()
   const items = commands.filter(([id,,title,hint]) =>
     [id,title,hint].some(s => s.toLowerCase().includes(query)) || (id === 'task' && 'checkbox'.includes(query)))
+  for (const {id,name,hint} of matchTypes(query)) {
+    items.push(['mermaid:'+id,'workflow',/diagram|graph|chart/i.test(name) ? name : name+' diagram',hint])
+  }
   if (!items.length) return
   requestAnimationFrame(() => {
     if (state.doc !== view.state.doc || !view.hasFocus || view.state.selection.main.head !== head) return

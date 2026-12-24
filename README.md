@@ -135,7 +135,11 @@ Tables use standard pipe syntax. Custom dimensions live in a `<!-- paperkite-tab
 
 Use `/code` to insert a fenced block. Click its language name to change languages. Python, JavaScript, TypeScript, HTML, CSS, SQL, JSON, C/C++, Java, YAML and shell have syntax highlighting.
 
-Use `/math` for a KaTeX equation or type `$x^2$` inline. Use `/mermaid` to draw a diagram. The source opens inside the note with a live preview underneath. Click a rendered block or its pencil to edit it again. Changes autosave as you type. **Done**, Ctrl+Enter and Escape close the source field and keep the edits. Undo reverses edits. In Markdown source mode, the commands insert editable fences directly.
+Use `/math` for a KaTeX equation or type `$x^2$` inline. Use `/mermaid` to draw a diagram and pick one of twelve types, or go straight to a type with `/flowchart`, `/sequence` or `/gantt`. Each starts from a small example. The source opens inside the note with a live preview underneath. Click a rendered block or its pencil to edit it again. Changes autosave as you type. **Done**, Ctrl+Enter and Escape close the source field and keep the edits. Undo reverses edits. In Markdown source mode, the commands insert editable fences directly.
+
+**Edit a flowchart on the drawing.** Click a box, the label of an arrow or the title of a group and type. The note and the drawing follow as you go. Enter keeps the text, Escape puts the old text back, Shift+Enter starts a new line, and Tab goes to the next box. Clearing the label of an arrow removes it. One Undo takes back the whole edit. Only that text changes in the Markdown: arrows, comments and spacing stay as they were, and quotes are added when Mermaid needs them. Click elsewhere on the diagram, or its pencil, for the source. While the source is open, clicking a box selects its text there. Flowcharts with newer notation such as `A@{ shape: rect }`, and the other diagram types, are edited in their source.
+
+While you edit a diagram, the formatting toolbar shows its type. Choose another type there to replace an untouched example, or to start a new diagram below one you have changed.
 
 Use the copy button to copy the source inside an equation or diagram. Select across rendered blocks to copy the underlying Markdown with its delimiters.
 

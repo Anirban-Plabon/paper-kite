@@ -4,7 +4,8 @@ import {request} from './bridge.js'
 import {cellContent} from './cell.js'
 import {context,describe,plan} from './live.js'
 import {noteLookup,relativeNote,relativeURL} from './markdown.js'
-import {Checkbox,CodeHeader,renderDiagram,renderMath,sizeDiagram} from './widgets.js'
+import {Checkbox,CodeHeader,renderMath,sizeDiagram} from './widgets.js'
+import {renderDiagram} from './diagram.js'
 import {div,el,icon,span} from './ui.js'
 
 // The editor virtualizes off-screen content. Build the complete document from
