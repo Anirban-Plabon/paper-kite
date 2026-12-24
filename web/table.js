@@ -4,7 +4,7 @@ import {clamp, changeAxis, rectangle, selectedText, tableFragment, parseTable, p
 import {div, el, iconButton, drag, separator, showError, $$, menu} from './ui.js'
 import {copy} from './bridge.js'
 import {previewCell} from './cell.js'
-import {markEdit} from './markdown.js'
+import {emptyHighlights,highlightAt,highlightEdit,markEdit} from './markdown.js'
 
 // Chromium 83 sends clipboard events to <body> for a focused, non-editable grid.
 for (const type of ['copy','cut','paste']) {
@@ -37,6 +37,8 @@ class Grid {
     this.root.append(this.actions, this.scroller)
     this.root.onkeydown = e => this.key(e)
     this.root.onfocusout = () => this.hooks.cursor(this.view)
+    this.root.onmouseover = e => this.point(e.target)
+    this.root.onmouseleave = () => this.point(null)
     this.root.onpaste = e => this.paste(e)
     this.root.oncopy = e => this.copy(e, false)
     this.root.oncut = e => this.copy(e, true)
@@ -98,7 +100,11 @@ class Grid {
         cell.dataset.col = c
         const point = {row: r, col: c}
         this.cells[r][c] = cell
-        input.oninput = () => {
+        input.oninput = event => {
+          // A highlight goes once its text does.
+          if (!event?.isComposing && !emptyHighlights(rows[r][c]).length) {
+            for (const {from,to,insert} of emptyHighlights(input.value).reverse()) input.setRangeText(insert,from,to)
+          }
           rows[r][c] = input.value
           this.grow(input)
           this.commit('input.type')
@@ -244,18 +250,56 @@ class Grid {
     grip.dataset.tip += ' · Drag to move'
     grip.onmousedown = event => {
       this.selectAxis(axis, index)
+      this.point(null)
+      this.moving = true
+      this.root.classList.add('moving')
+      grip.classList.add('moving')
+      const [near, far, pointer] = column ? ['left','right','clientX'] : ['top','bottom','clientY']
+      const table = this.table.getBoundingClientRect()
+      const box = grip.getBoundingClientRect()
+      const scale = table.width / this.table.offsetWidth || 1
       let target = index
       drag(event, 'grabbing', e => {
-        const cell = document.elementFromPoint(e.clientX,e.clientY)?.closest('td,th')
-        if (!cell || !this.table.contains(cell)) return
-        target = Number(cell.dataset[column ? 'col' : 'row'])
+        // The grip keeps its place under the pointer, within the table's length.
+        // Measure from the table, which may scroll meanwhile.
+        const now = this.table.getBoundingClientRect()
+        const moved = (e[pointer] - now[near]) - (event[pointer] - table[near])
+        const shift = clamp(moved, table[near] - box[near], table[far] - box[far]) / scale
+        grip.style.transform = `translate${column ? 'X' : 'Y'}(${shift}px)`
+        // Go by position along the axis: the pointer may run beside the table, over the grips.
+        const cells = column ? this.cells[0] : this.cells.map(row => row[0])
+        const over = cells.findIndex(cell => {
+          const rect = cell.getBoundingClientRect()
+          return e[pointer] >= rect[near] && e[pointer] < rect[far]
+        })
+        if (over < 0 || over === target) return
+        target = over
         this.selectAxis(axis, target)
-      }, () => {
+      }, e => {
+        const inside = e.type !== 'blur' && this.root.contains(e.target)
+        this.moving = false
+        this.root.classList.remove('moving')
+        grip.classList.remove('moving')
+        grip.style.transform = ''
         if (target !== index) this.edit(axis, index, 'move', target)
+        this.point(inside ? this.cells[column ? 0 : target][column ? target : 0] : null)
       })
     }
     grip.onclick = e => { if (!e.detail) this.selectAxis(axis, index) }
     return grip
+  }
+
+  // Show only the two grips of the cell under the pointer. The gap between a
+  // cell and its grip keeps the last ones, so they don't vanish on the way.
+  point(target) {
+    if (this.moving) return
+    const cell = target?.closest('td,th')
+    if (target && (!cell || target.closest('.grid-grip'))) return
+    for (const grip of $$('.grid-grip.at',this.table)) grip.classList.remove('at')
+    if (!cell) return
+    const {row, col} = coordinates(cell)
+    this.cells[0][col].querySelector('.col-grip')?.classList.add('at')
+    this.cells[row][0].querySelector('.row-grip')?.classList.add('at')
   }
 
   resize(event, axis, i) {
@@ -352,15 +396,19 @@ class Grid {
       {row: column ? this.data.rows.length-1 : i, col: column ? i : this.cols.length-1}, axis)
   }
 
-  toggleMark(delimiter) {
+  toggleMark(delimiter,color) {
     const {top, bottom, left, right} = this.range
     for (let r=top; r<=bottom; r++) {
       for (let c=left; c<=right; c++) {
         const input = this.cells[r][c].firstElementChild
         if (this.multiple && !input.value) continue
-        const a = this.multiple ? 0 : input.selectionStart
-        const b = this.multiple ? input.value.length : input.selectionEnd
-        const edit = markEdit((from,to) => input.value.slice(from,to),a,b,delimiter)
+        let a = this.multiple ? 0 : input.selectionStart
+        let b = this.multiple ? input.value.length : input.selectionEnd
+        // With only a caret in the cell, a color marks the whole cell.
+        if (color && a === b && !highlightAt(input.value,a,b)) { a = 0; b = input.value.length }
+        if (color && !input.value.trim()) continue
+        const edit = color ? highlightEdit(input.value,a,b,color)
+          : markEdit((from,to) => input.value.slice(from,to),a,b,delimiter)
         if (edit.insert != null) {
           input.setRangeText(edit.insert,edit.from,edit.to)
           this.data.rows[r][c] = input.value

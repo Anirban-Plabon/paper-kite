@@ -1,6 +1,6 @@
 import {openSearchPanel} from '@codemirror/search'
 import {request} from './bridge.js'
-import {extension, fileIcon, isLayout, isNote} from './file-types.js'
+import {extension, fileIcon, fileType, isLayout, isNote} from './file-types.js'
 import {alignText,blocks,format,toolbarItems} from './format.js'
 import {alignments} from './markdown.js'
 import {customizeItem} from './item-style.js'
@@ -49,10 +49,42 @@ export class Actions {
   }
 
   rename(path,folder) {
-    const name = field('Name',folder ? nameOf(path) : titleOf(path))
+    // Files show their extension, since changing it changes the file's type.
+    const name = field('Name',nameOf(path))
     name.required = true
-    formDialog(folder ? 'Rename folder' : isNote(path) ? 'Rename note' : 'Rename file',[labelled('Name',name)],'Rename',
-      () => this.ws.rename(path,name.value))
+    // A name without a supported extension keeps the current one, so "v1.2" stays a note.
+    const target = () => {
+      const value = name.value.trim()
+      return folder || !value || fileType(value) ? value : value+extension(path)
+    }
+    const hint = message('')
+    hint.classList.add('rename-hint')
+    hint.setAttribute('aria-live','polite')
+    name.oninput = () => {
+      hint.textContent = target() === name.value.trim() ? '' : 'Saves as '+target()
+      hint.hidden = !hint.textContent
+    }
+    name.oninput()
+    formDialog(folder ? 'Rename folder' : isNote(path) ? 'Rename note' : 'Rename file',[labelled('Name',name),hint],'Rename',() => {
+      const to = target()
+      if (folder || fileType(to) === fileType(path)) return this.ws.rename(path,to)
+      if (isLayout(to) || isLayout(path)) throw Error('A GDSII layout cannot be renamed to or from a text format.')
+      this.convert(path,to)
+    })
+  }
+
+  // Changing the type changes how the file opens, so ask before doing it.
+  convert(path,name) {
+    const type = fileType(name).name
+    formDialog('Convert to '+type+'?',[
+      message('“'+nameOf(path)+'” is a '+fileType(path).name+' file. Renaming it to “'+name+'” makes it a '+type+' file. Its text stays the same.'),
+    ],'Convert',() => this.ws.rename(path,name)).querySelector('.btn.primary').focus()
+  }
+
+  // Unsaved, outside and single notes have no vault name to change.
+  canRename(path) {
+    const ws = this.ws
+    return !ws.single && !isOutside(path) && !ws.notes.get(path)?.virtual
   }
 
   mergeNote(source) {
@@ -68,14 +100,16 @@ export class Actions {
     ],'Merge notes',() => ws.mergeNote(note.value,position.value,separator.value === 'rule'))
   }
 
-  move(path) {
+  move(paths) {
     const ws = this.ws
+    paths = [].concat(paths)
+    const [path] = paths, many = paths.length > 1
     const folders = [['',ws.name + '  /'], ...ws.folders.map(folder => [folder,folder])]
-    const options = folders.filter(([name]) => name !== parentOf(path))
+    const options = folders.filter(([name]) => paths.some(path => name !== parentOf(path)))
     if (!options.length) return toast('Create a folder first.',() => this.create(true,''),'New folder')
     const location = dropdown('Destination',options,options[0][0])
-    formDialog('Move “' + titleOf(path) + '”',[labelled('Destination',location)],isNote(path) ? 'Move note' : 'Move file',
-      () => ws.move(path,location.value))
+    formDialog(many ? 'Move ' + paths.length + ' files' : 'Move “' + titleOf(path) + '”',[labelled('Destination',location)],
+      many ? 'Move files' : isNote(path) ? 'Move note' : 'Move file',() => ws.move(paths,location.value))
   }
 
   trash(path,folder) {
@@ -124,8 +158,24 @@ export class Actions {
     $('.primary',actions).focus()
   }
 
+  // Every menu for a file offers this; a layout has no text to copy.
+  copyCommand(path) {
+    return isLayout(path) || this.ws.access(path) === 'off' ? []
+      : [['clipboard-copy',isNote(path) ? 'Copy whole note' : 'Copy whole file',() => this.ws.copyAll(path)]]
+  }
+
+  pickedMenu(target) {
+    const ws = this.ws, paths = [...ws.picked]
+    menu(target,[
+      ['files','Open ' + paths.length + ' files in tabs',() => ws.openAll(paths)],
+      ['folder-input','Move ' + paths.length + ' files to folder…',ws.readOnly ? null : () => this.move(paths)],
+      null,['x','Clear selection',() => ws.pick([]),'Esc'],
+    ],'left')
+  }
+
   fileMenu(target,path,folder) {
     const ws = this.ws
+    if (!folder && ws.picked.size > 1 && ws.picked.has(path)) return this.pickedMenu(target)
     const fav = ws.favorites.includes(path)
     // Locked files and read-only vaults keep their names and places.
     const fixed = ws.readOnly || ws.hardLock(path)
@@ -137,8 +187,10 @@ export class Actions {
       [fileIcon(path),isNote(path) ? 'Open note' : 'Open file',() => ws.open(path)],
       ['columns-2','Open in split',() => ws.split(path)],
       ['star',fav?'Remove from favorites':'Add to favorites',() => {ws.favorite(path);ws.ui.topActions()}],
+      ...this.copyCommand(path),
       ...(ws.access(path) === 'edit' ? [['copy','Duplicate',async () => this.create(false,parentOf(path),await ws.load(path))]] : []),
       ['folder-input','Move to folder…',unless(() => this.move(path))],
+      ['square-check',ws.picked.has(path) ? 'Deselect' : 'Select',() => ws.ui.togglePick(path)],
     ]
     if (!folder && isNote(path) && ws.markdown && ws.writable && path !== ws.current.path) {
       options.push(['merge','Merge into current note…',() => this.mergeNote(path)])
@@ -241,6 +293,9 @@ export class Actions {
         () => ws.moveTab(p,t,otherPane,otherPane.tabs.length)]] : []),
       ...(isNote(t.path) ? [['code',t.source ? 'Show live preview':'Show Markdown source',
         () => ws.open(t.path,{target:p,source:!t.source})]] : []),
+      ...this.copyCommand(t.path),
+      ...(this.canRename(t.path) ? [['pencil','Rename',ws.hardLock(t.path) ? null : () => this.rename(t.path,false),
+        t === ws.active ? 'F2' : '']] : []),
       null,
       ['x','Close tab',() => ws.closeTab(p,t),'Ctrl+W'],
       ['files','Close other tabs',p.tabs.length>1 ? async () => {
@@ -258,11 +313,13 @@ export class Actions {
     const commands = [
       ...(ws.writable ? [['check',label('Save','Save '+kind),() => ws.save(doc,true),'Ctrl+S']] : []),
       ['search',label('Find','Find in '+kind),() => openSearchPanel(ws.view),'Ctrl+F'],
+      ...this.copyCommand(doc.path),
     ]
     if (ws.markdown) commands.push(
       ['code',ws.active.source ? label('Live preview','Show live preview') :
         label('Markdown source','Show Markdown source'),() => ws.mode(),'Ctrl+Shift+M'],
       this.pageCommand(),
+      ...(ws.paged(ws.active) ? [['fullscreen',label('Fit page','Fit page in the pane'),() => ws.fitPage()]] : []),
       ['link-2',label('Backlinks','Show backlinks'),() => ws.ui.showPanel('backlinks')])
     if (ws.markdown && ws.writable) {
       const [symbol,title] = toolbarItems('cleanup')
@@ -485,8 +542,8 @@ export class Actions {
           event.target.closest('#inspector, .show-settings, .account')) {
         action = () => ws.ui.closeSettings()
       }
-      if (key === 'f2' && ws.current && !ws.current.virtual && !ws.single && !isOutside(ws.current.path) &&
-        !ws.readOnly && !ws.hardLock(ws.current.path)) action = () => this.rename(ws.current.path,false)
+      if (key === 'f2' && ws.current && this.canRename(ws.current.path) &&
+        !ws.hardLock(ws.current.path)) action = () => this.rename(ws.current.path,false)
       if (key === 'f5') action = () => ws.refresh(true)
     } else if (event.shiftKey) {
       action = ({
@@ -504,6 +561,7 @@ export class Actions {
           ? ws.ui.closeSettings() : ws.closeTab(ws.pane,ws.active),',':() => this.settings(),
         '\\':() => ws.panes.length>1 ? ws.merge() : ws.split(),tab:() => this.cycle(1),
         f:() => ws.view && openSearchPanel(ws.view),
+        0:ws.view && ws.zoomOf(ws.active) !== 100 && (() => ws.zoom(ws.active,100)),
       })[key]
       if (/^[1-9]$/.test(key) && ws.pane.tabs[+key-1]) {
         action = () => ws.open(ws.pane.tabs[+key-1].path,{focus:true})

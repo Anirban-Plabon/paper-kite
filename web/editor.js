@@ -25,7 +25,7 @@ import {fileType,isNote,formats,extension} from './file-types.js'
 import {fileAccess} from './file-access.js'
 import {brackets, wrapMarks, fenceTick, fenceToClose} from './pairs.js'
 import {context, plan, live, source, refreshPreview} from './live.js'
-import {format, currentLine, navigateSlash, pasteImage, updateSlash} from './format.js'
+import {highlightCleanup,format, currentLine, navigateSlash, pasteImage, updateSlash} from './format.js'
 import {smartPaste} from './paste.js'
 import {pageMarker,pageBreakEdit} from './paper-model.js'
 import {pageMode} from './pages.js'
@@ -174,12 +174,14 @@ export function createEditor(parent, note, tab, hooks, prefs) {
   const state = tab.state || EditorState.create({
     doc:note.text, selection:{anchor:Math.min(tab.cursor || 0,note.text.length)},
     extensions:[
-      context.of({path:() => note.path, link:hooks.link, tag:hooks.tag, cursor:hooks.cursor,prefs,syntax}),
+      context.of({path:() => note.path, link:hooks.link, tag:hooks.tag, cursor:hooks.cursor, refit:hooks.refit,
+        target:hooks.target, notes:hooks.notes, allows:hooks.allows, files:hooks.files, root:hooks.root, prefs, syntax}),
       mode.of(modeOf(tab)), history(),
       markdownFile ? [plan, markdown({base:markdownLanguage, addKeymap:false, completeHTMLTags:false,
         codeLanguages:info => languages[info.split(/\s+/)[0].toLowerCase()] || null})]
         : [languages[type.id],bracketMatching(),EditorView.editorAttributes.of({class:'code-file','data-language':type.id})],
       syntaxHighlighting(syntax), search({top:true,createPanel:findPanel}), pairing,
+      markdownFile ? highlightCleanup : [],
       markdownFile ? placeholder("Start writing, or type '/' for commands") : [],
       EditorView.contentAttributes.of({'aria-label':type.name+' editor'}),
       markdownFile ? Prec.highest(EditorView.domEventHandlers({

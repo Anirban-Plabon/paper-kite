@@ -241,7 +241,7 @@ export function setListNavigation(list, node, callback, start = 0) {
   }
 }
 
-export function menu(target, options, align = 'right', className = '') {
+export function menu(target, options, align = 'right', className = '', start = 0) {
   const panel = div(('menu ' + className).trim())
   panel.tabIndex = -1
   panel.setAttribute('role', 'menu')
@@ -257,7 +257,7 @@ export function menu(target, options, align = 'right', className = '') {
     panel.append(entry)
   }
   popup(panel, target, align)
-  setListNavigation(panel, panel)
+  setListNavigation(panel, panel, null, start)
   panel.focus({preventScroll:true})
   return panel
 }

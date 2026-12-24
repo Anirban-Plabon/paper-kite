@@ -6,12 +6,13 @@ import {alignments,blockAt,headingNumbers} from './markdown.js'
 import {clamp} from './table-model.js'
 import {configureMode,redraw} from './editor.js'
 import {noteDragging} from './note-drag.js'
+import {highlightAt,highlightColors} from './markdown.js'
 import {applyTheme,fonts,codeFonts,tagTint} from './theme.js'
-import {fileType,fileIcon,isLayout} from './file-types.js'
+import {fileType,fileIcon,isLayout,isNote} from './file-types.js'
 import {Settings} from './settings.js'
 import {backlinksByNote} from './inline.js'
 import {itemIcon,itemLabel} from './item-style.js'
-import {$,$$,button,div,drag,el,icon,iconButton,keys,menu,nameOf,parentOf,rowButton,separator,
+import {popup, closePopup, popupOpen,$,$$,button,div,drag,el,icon,iconButton,keys,menu,nameOf,parentOf,rowButton,separator,
   shortcut,showError,span,titleOf,isOutside} from './ui.js'
 
 const sourcePatterns = {
@@ -28,6 +29,8 @@ const sourcePatterns = {
   tech:/^([\w]+)\s*\(/,
 }
 
+// The smallest tab is a square. TAB_GAP is --tab-gap of a crowded strip in shell.css.
+const TAB_SQUARE = 30, TAB_GAP = 7, TAB_SLOT = TAB_SQUARE+TAB_GAP
 function label(text) { return span('truncate',text) }
 function lockMark(reason,size=13) {
   const mark = span('lock-mark',icon('lock',size))
@@ -43,6 +46,7 @@ function quickAction(symbol,title,text,shortcut,run,classes='') {
   return action
 }
 // One half of a fused icon pair, such as New note and New folder.
+const zoomLevels = [50,75,100,125,150,200,300]
 function pairButton(symbol,title,shortcut,run,classes) {
   const node = button(title,run,'sidebar-action ' + classes,icon(symbol,16))
   node.dataset.tip = keys(title+'  '+shortcut)
@@ -196,6 +200,7 @@ export class Shell {
       if (['textAlign','imageAlign','tableAlign','diagramAlign'].some(key => key in changes)) this.updateToolbar()
       const modeKeys = ['pageView','lineNumbers','noteLineNumbers','wrap','highlightLine','tabSize','spellcheck','autoPair']
       if (modeKeys.some(key => key in changes)) for (const t of this.ws.tabs) configureMode(t)
+      if (modeKeys.some(key => key in changes)) this.edges()
       if ('pageView' in changes) {
         this.toolbar()
         this.saveState()
@@ -235,41 +240,43 @@ export class Shell {
       : [ws.active && titleOf(ws.active.path),ws.name].filter(Boolean).join(' — '))
   }
 
-  // A strip above a note that is outside the vault or locked, with what can be done about it.
+  // A strip above a locked note in the vault. Outside notes say the same in the status bar.
   banner(p) {
     const ws = this.ws, t = p.active
     const old = Array.from(p.node.children).find(node => node.classList.contains('note-banner'))
-    const note = t && ws.notes.get(t.path)
-    const outside = t && isOutside(t.path)
-    const lock = t && !note?.denied && ws.hardLock(t.path)
-    if (!t || note?.denied || (!outside && !lock)) {
+    const lock = t && !isOutside(t.path) && !ws.notes.get(t.path)?.denied && ws.hardLock(t.path)
+    toggleClass(p.node,'with-banner',lock)
+    if (!lock) {
       old?.remove()
-      toggleClass(p.node,'with-banner',false)
       return
     }
-    const editing = outside && !lock && ws.grants.get(t.path) === 'edit'
-    const parts = [icon(lock ? 'lock' : 'external-link',15)]
-    if (outside) parts.push(span('banner-kind','Outside vault'),span('banner-path truncate',t.path))
-    if (lock) parts.push(span('banner-kind','Locked'),span('banner-reason truncate',lock))
-    else parts.push(span('banner-state',editing ? 'Editing' : 'Read-only'))
     const actions = []
-    if (!editing && (outside || lock)) {
-      const allow = button('Allow editing',() => ws.allowEditing(t.path).catch(showError),'btn small allow-editing',
-        icon('lock-open',14),'Allow editing')
-      if (lock) {
-        allow.disabled = true
-        allow.dataset.tip = 'Locked · ' + lock
-      } else allow.dataset.tip = 'Edit this note until Paper Kite closes'
-      // A read-only vault has nothing to allow, so it shows no button at all.
-      if (outside || !ws.readOnly) actions.push(allow)
+    // A read-only vault has nothing to allow, so it shows no button at all.
+    if (!ws.readOnly) {
+      const allow = button('Allow editing',null,'btn small allow-editing',icon('lock-open',14),'Allow editing')
+      allow.disabled = true
+      allow.dataset.tip = 'Locked · ' + lock
+      actions.push(allow)
     }
-    if (outside) actions.push(button('Open folder as vault',() => ws.switch(null,parentOf(t.path)),
-      'btn small open-folder',icon('folder-open',14),'Open folder as vault'))
-    const strip = div('note-banner' + (lock ? ' locked' : ' outside'),div('banner-text',...parts),div('banner-actions',...actions))
+    const strip = div('note-banner locked',div('banner-text',icon('lock',15),
+      span('banner-kind','Locked'),span('banner-reason truncate',lock)),div('banner-actions',...actions))
     strip.setAttribute('role','note')
     if (old) old.replaceWith(strip)
     else p.node.prepend(strip)
-    toggleClass(p.node,'with-banner',true)
+  }
+
+  // With no line numbers or toolbar at the left, a thin strip joins the editor to the tab bar's edge.
+  edges() {
+    const toolbar = $('#toolbar')
+    const covered = !toolbar.hidden && toolbar.dataset.side !== 'right'
+    for (const p of this.ws.panes) {
+      toggleClass(p.node,'edge-strip',!covered && !p.active?.view?.dom.querySelector('.cm-gutters'))
+    }
+    // Beside a strip, the editor runs up behind the bar's rounded corner.
+    const {panes} = this.ws, paged = p => this.ws.paged(p.active)
+    toggleClass($('#panes'),'meets-bar',panes[0].node.classList.contains('edge-strip'))
+    toggleClass($('#panes'),'first-paged',paged(panes[0]))
+    toggleClass($('#panes'),'last-paged',paged(this.stacked ? panes[0] : panes[panes.length-1]))
   }
 
   layout() {
@@ -458,6 +465,12 @@ export class Shell {
 
   tree() {
     const ws = this.ws, container = $('#navigation')
+    // A link's look depends on whether its note exists.
+    const files = ws.files.join('\n')
+    if (this.linkedFiles !== files) {
+      this.linkedFiles = files
+      for (const t of ws.tabs) if (!t.layout) redraw(t)
+    }
     const scroll = container.scrollTop
     const favorites = []
     if (ws.favorites.length) {
@@ -487,9 +500,16 @@ export class Shell {
     badge.hidden = count === 0
     badge.dataset.tip = count === 1 ? '1 file' : count.toLocaleString() + ' files'
     heading.firstChild.firstChild.append(badge)
+    for (const path of ws.picked) if (!ws.files.includes(path)) ws.picked.delete(path)
+    const picked = [...ws.picked]
+    const bar = picked.length ? div('pick-bar',span('truncate',picked.length+' selected'),
+      iconButton('files','Open selected in tabs',() => ws.openAll(picked),'small',15),
+      iconButton('folder-input','Move selected to folder…',() => this.actions.move(picked),'small',15),
+      iconButton('x','Clear selection',() => ws.pick([]),'small',15)) : null
+    if (bar && ws.readOnly) bar.children[2].disabled = true
     const notice = ws.readOnly ? div('read-only-notice',icon('lock',14),span('','Read-only vault')) : null
     if (notice) notice.dataset.tip = ws.readOnly
-    container.replaceChildren(...[notice].filter(Boolean),...favorites,heading)
+    container.replaceChildren(...[notice,bar].filter(Boolean),...favorites,heading)
     if (this.settings?.prefs === ws.prefs) this.settings.updateCounts()
     container.scrollTop = scroll
     container.oncontextmenu = event => {
@@ -497,9 +517,33 @@ export class Shell {
       if (event.target.closest('.tree-row')) return
       this.actions.fileMenu(itemMenu(event),'',true)
     }
+    container.onkeydown = event => {
+      if (event.key !== 'Escape' || !ws.picked.size) return
+      event.preventDefault()
+      ws.pick([])
+    }
     container.onclick = e => {
       if (e.target === container) {ws.selectedFolder = ''; this.tree()}
     }
+  }
+
+  // Ctrl+click adds or removes one file; Shift+click takes everything from the last one clicked.
+  togglePick(path, range=false) {
+    const ws = this.ws, anchor = ws.pickAnchor
+    const paths = $$('#navigation .tree-row[draggable=true]').map(row => row.dataset.path)
+    const picked = new Set(ws.picked)
+    const start = paths.lastIndexOf(anchor), end = paths.lastIndexOf(path)
+    if (range && start >= 0 && end >= 0) {
+      picked.clear()
+      for (const item of paths.slice(Math.min(start,end),Math.max(start,end)+1)) picked.add(item)
+    } else {
+      // The note just opened by a plain click counts as the first of the selection.
+      if (!picked.size && anchor !== path && anchor === ws.active?.path && paths.includes(anchor)) picked.add(anchor)
+      if (!picked.delete(path)) picked.add(path)
+      ws.pickAnchor = path
+    }
+    ws.pick(paths.filter(item => picked.has(item)))
+    $$('#navigation .tree-row').filter(row => row.dataset.path === path).pop()?.firstChild.focus({preventScroll:true})
   }
 
   treeRow(entry, level, favorite=false) {
@@ -519,14 +563,20 @@ export class Shell {
         ws.selectedFolder = open ? parentOf(path) : path
         this.tree()
         ws.remember()
-      } else if (event.ctrlKey || event.metaKey) ws.split(path)
-      else ws.open(path)
+      } else if (!entry.virtual && (event.ctrlKey || event.metaKey || event.shiftKey)) this.togglePick(path,event.shiftKey)
+      else {
+        ws.picked.clear()
+        ws.pickAnchor = path
+        ws.open(path)
+      }
     },'tree-item',folder && icon(open?'chevron-down':'chevron-right',13),itemIcon(ws.styles.get(path),symbol),
     itemLabel(ws.styles.get(path),name))
     row.dataset.tip = path
     if (folder) row.setAttribute('aria-expanded',String(!!open))
     if (selected) row.setAttribute('aria-current','page')
     toggleClass(line,'current',selected)
+    toggleClass(line,'picked',!folder && ws.picked.has(path))
+    if (!folder && ws.picked.has(path)) row.setAttribute('aria-selected','true')
     toggleClass(line,'folder',folder)
     toggleClass(line,'chosen',folder && ws.selectedFolder === path)
     toggleClass(line,'nested',level>0)
@@ -621,7 +671,13 @@ export class Shell {
       const strip = div('tab-strip')
       strip.setAttribute('role','tablist')
       strip.onwheel = e => {
-        if (e.deltaY) { e.preventDefault(); strip.scrollLeft += e.deltaY }
+        if (!e.deltaY) return
+        e.preventDefault()
+        // Move by whole tabs, so none is left half visible.
+        strip.wheel = (strip.wheel || 0)+e.deltaY
+        const steps = Math.trunc(strip.wheel/TAB_SLOT)
+        strip.wheel -= steps*TAB_SLOT
+        strip.scrollLeft += steps*TAB_SLOT
       }
       const tabs = p.tabs.map(t => {
         const caption = titleOf(t.path)
@@ -634,8 +690,16 @@ export class Shell {
         open.setAttribute('role','tab')
         open.setAttribute('aria-selected',String(p.active===t))
         open.dataset.tip = t.path
-        const close = iconButton('x','Close ' + caption,() => ws.closeTab(p,t),'tab-close',14)
+        let entered = 0
+        const close = iconButton('x','Close ' + caption,event => {
+          // A tap, or a click this soon, was aimed at the icon before the close button took its place.
+          const aimed = item.classList.contains('compact') && event.detail && (!entered || performance.now()-entered < 300)
+          return aimed ? ws.open(t.path,{target:p}) : ws.closeTab(p,t)
+        },'tab-close',14)
         const item = div('tab',open,close)
+        item.onmouseenter = () => { entered = performance.now() }
+        // Pressed on the icon, released on the close button that replaced it: the tab gets the click.
+        item.onclick = event => { if (event.target === item) ws.open(t.path,{target:p}) }
         item.dataset.path = t.path
         item.draggable = true
         item.ondragstart = event => {
@@ -662,7 +726,10 @@ export class Shell {
       const group = div('tab-group',strip,iconButton('plus','New tab',() => {
         ws.activate(p)
         this.actions.newTab()
-      },'new-tab',17))
+      },'new-tab',17),iconButton('chevron-down','All open notes',(event,target) => {
+        menu(target,p.tabs.map(t => [isOutside(t.path) ? 'external-link' : fileIcon(t.path),titleOf(t.path),
+          () => ws.open(t.path,{target:p}),null,p.active === t ? 'selected-option' : '']),'right')
+      },'all-tabs',16))
       toggleClass(group,'active',p === ws.pane)
       group.ondragover = event => {
         if (!this.dragging) return
@@ -701,7 +768,72 @@ export class Shell {
       return
     }
     parent.replaceChildren(...groups)
-    $$('.tab-strip',parent).forEach((strip,i) => strip.scrollLeft = saved[i] || 0)
+    $$('.tab-strip',parent).forEach((strip,i) => {
+      this.fitTabs(strip)
+      strip.scrollLeft = saved[i] || 0
+    })
+    // Fit on the next frame: resizing tabs inside the callback would notify observers again.
+    this.tabObserver ??= new ResizeObserver(() => {
+      cancelAnimationFrame(this.tabFrame)
+      this.tabFrame = requestAnimationFrame(() => {
+        const resized = $$('#tab-groups .tab-group').filter(group => group.fitted !== group.clientWidth)
+        for (const group of resized) this.fitTabs(group.firstChild)
+        if (resized.length) this.revealActiveTabs()
+      })
+    })
+    this.tabObserver.disconnect()
+    for (const group of groups) this.tabObserver.observe(group)
+  }
+
+  // Tabs keep their natural width while they fit. After that the widest shrink first, all to the
+  // same width, down to a square with only the icon. The open note's tab keeps its name.
+  fitTabs(strip) {
+    const group = strip.parentElement, tabs = Array.from(strip.children)
+    const add = group.querySelector('.new-tab'), list = group.querySelector('.all-tabs')
+    const iconOnly = 58
+    group.fitted = group.clientWidth
+    strip.classList.remove('crowded')
+    strip.style.width = ''
+    list.hidden = true
+    for (const tab of tabs) {
+      tab.classList.remove('compact','clipped')
+      tab.style.width = ''
+    }
+    if (!tabs.length) return
+    const style = getComputedStyle(group)
+    const outer = node => node.offsetWidth+parseFloat(getComputedStyle(node).marginLeft)
+    let room = group.clientWidth-parseFloat(style.paddingLeft)-parseFloat(style.paddingRight)-outer(add)
+    const natural = tabs.map(tab => tab.getBoundingClientRect().width)
+    const last = tabs[tabs.length-1].getBoundingClientRect(), first = tabs[0].getBoundingClientRect()
+    if (last.right-first.left > room+.5) {
+      strip.classList.add('crowded')
+      let named = 140
+      const width = (i,cap) => Math.min(natural[i],tabs[i].classList.contains('selected') ? Math.max(cap,named) : cap)
+      const free = room-TAB_GAP*(tabs.length-1)
+      const fits = cap => tabs.reduce((sum,_,i) => sum+width(i,cap),0) <= free
+      let low = TAB_SQUARE, high = Math.max(...natural)
+      // The open tab is as wide as three squares with their gaps when space runs out.
+      if (!fits(low)) named = 3*TAB_SLOT-TAB_GAP
+      if (!fits(low)) {
+        // Some tabs must scroll out of view. Show whole ones only, and offer the full list.
+        list.hidden = false
+        room -= outer(list)
+        strip.style.width = Math.max(3,Math.floor((room+TAB_GAP)/TAB_SLOT))*TAB_SLOT-TAB_GAP+'px'
+      } else for (let step=0; step<12; step++) {
+        const cap = (low+high)/2
+        if (fits(cap)) low = cap
+        else high = cap
+      }
+      tabs.forEach((tab,i) => {
+        const size = Math.floor(width(i,low))
+        tab.style.width = size+'px'
+        toggleClass(tab,'compact',size < iconOnly)
+      })
+    }
+    // A name that does not fit fades out instead of ending in dots.
+    const labels = tabs.map(tab => tab.querySelector('.label'))
+    const clipped = labels.map(label => label.scrollWidth > label.clientWidth)
+    tabs.forEach((tab,i) => toggleClass(tab,'clipped',clipped[i]))
   }
 
   clearTabTarget() {
@@ -733,6 +865,7 @@ export class Shell {
     toolbar.replaceChildren(this.toolbarGrip)
     toolbar.hidden = !ws.prefs.toolbar || !ws.view || !ws.markdown || !ws.writable
     this.positionToolbar()
+    this.edges()
     if (toolbar.hidden) return
     const grid = this.toolbarGrid = activeGrid(ws.view)
     toggleClass(toolbar,'editing-table',grid)
@@ -769,9 +902,9 @@ export class Shell {
       'tool block-type',icon('pilcrow',16),span('type-name','Text'),icon('chevron-down',14))
     const history = div('row undo-group',control('undo'),control('redo'),separator())
     toolbar.append(history,type,separator(),control('bold'),control('italic'),control('strike','strike-tool'),
-      control('inline'),control('highlight','highlight-tool'))
+      control('inline'),this.highlighter())
     if (grid) {
-      toolbar.append(control('link'),separator(),grid.actions,div('flex-space'))
+      toolbar.append(control('link'),separator(),grid.actions,separator(),control('copy','copy-note'),div('flex-space'))
     } else {
       const alignment = button('Text alignment',(event,target) => menu(target,alignments.map(value =>
         [alignmentIcons[value],value === 'justify' ? 'Justify' : 'Align '+value,
@@ -781,13 +914,76 @@ export class Shell {
       toolbar.append(separator(),alignment,control('bullet'),control('number','number-tool'),
         control('task'),control('quote','quote-tool'),control('callout','callout-tool'),
         control('divider','divider-tool'),separator(),control('link'),
-        control('image','image-tool'),control('table','table-tool'),div('flex-space'),
+        control('image','image-tool'),control('table','table-tool'),separator(),control('copy','copy-note'),div('flex-space'),
         button('Insert',(e,t) => options(t,blocks.filter(([id]) => id !== 'text' && !/^h\d/.test(id))),
           'tool insert',icon('plus',16),span('insert-label','Insert'),icon('chevron-down',13)))
       toolbar.lastChild.dataset.tip = 'Insert'
       toolbar.lastChild.setAttribute('aria-haspopup','menu')
     }
     this.updateToolbar()
+  }
+
+  // A click applies the last color used. Pointing at the button offers the others.
+  highlighter() {
+    const ws = this.ws
+    let panel = null, timer
+    const apply = color => {
+      closePopup()
+      format(ws.view,'highlight',color)
+      if (color === ws.prefs.highlightColor) return
+      ws.setPreferences({highlightColor:color})
+      for (const node of $$('#toolbar .highlight-tool')) node.dataset.color = color
+      ws.remember()
+    }
+    const node = iconButton('highlighter','Highlight',() => apply(ws.prefs.highlightColor),'tool highlight-tool',17)
+    const close = () => {
+      clearTimeout(timer)
+      timer = setTimeout(() => { if (panel) closePopup() },240)
+    }
+    const show = focus => {
+      if (popupOpen() || !node.isConnected || !ws.view) return
+      const {state} = ws.view, {from,to} = state.selection.main, line = state.doc.lineAt(from)
+      const current = !activeGrid(ws.view) && highlightAt(line.text,from-line.from,to-line.from)?.color
+      panel = div('color-strips',...highlightColors.map(color => {
+        const name = color[0].toUpperCase()+color.slice(1)
+        const strip = button(name+' highlight',() => apply(color),'color-strip '+color,color === current && icon('check',14))
+        strip.dataset.tip = color === current ? 'Remove '+color : name
+        strip.setAttribute('role','menuitemradio')
+        strip.setAttribute('aria-checked',String(color === current))
+        return strip
+      }))
+      panel.setAttribute('role','menu')
+      panel.setAttribute('aria-label','Highlight color')
+      // Keep the editor's selection while a color is chosen.
+      panel.onmousedown = event => event.preventDefault()
+      panel.onmouseenter = () => clearTimeout(timer)
+      panel.onmouseleave = close
+      panel.onkeydown = event => {
+        const step = {ArrowDown:1,ArrowUp:-1}[event.key]
+        if (!step) return
+        event.preventDefault()
+        const strips = Array.from(panel.children)
+        strips[(strips.indexOf(document.activeElement)+step+strips.length) % strips.length].focus()
+      }
+      popup(panel,node,'left',() => panel = null)
+      if (focus) panel.firstChild.focus()
+    }
+    delete node.dataset.tip
+    node.dataset.action = 'highlight'
+    node.dataset.color = ws.prefs.highlightColor
+    node.setAttribute('aria-haspopup','menu')
+    node.onmouseenter = event => {
+      clearTimeout(timer)
+      if (!event.buttons) timer = setTimeout(() => show(false),120)
+    }
+    node.onmouseleave = close
+    node.onkeydown = event => {
+      if (event.key !== 'ArrowDown') return
+      event.preventDefault()
+      event.stopPropagation()
+      show(true)
+    }
+    return node
   }
 
   updateToolbar() {
@@ -930,17 +1126,34 @@ export class Shell {
         list.append(div('small-empty','Finding links…'))
         this.loadBacklinks()
       } else if (!matches.length) {
-        list.append(div('small-empty','No backlinks yet. Link to this note from another note with ',
-          el('code','','[['+titleOf(ws.current.path)+']]'),'.'))
+        list.append(isOutside(ws.current.path)
+          ? div('small-empty','No backlinks yet. Link to this note from another note with Insert → Link.')
+          : div('small-empty','No backlinks yet. Link to this note from another note with ',
+            el('code','','[['+titleOf(ws.current.path)+']]'),'.'))
       } else {
         for (const {path,line,snippet} of matches) {
           const style = ws.styles.get(path)
-          const row = button('Open '+path+' at line '+line,() => ws.open(path,{line}),'backlink',
-            div('row',itemIcon(style,'file-text',14),itemLabel(style,titleOf(path)),span('backlink-line','L'+line)),
+          const outside = isOutside(path)
+          const row = button('Open '+path+' at line '+line,
+            () => outside ? ws.openOutside(path,{line}).catch(showError) : ws.open(path,{line}),'backlink',
+            div('row',itemIcon(style,outside ? 'external-link' : 'file-text',14),itemLabel(style,titleOf(path)),span('backlink-line','L'+line)),
             div('backlink-snippet',snippet.before,span('backlink-match',snippet.label),snippet.after))
           row.dataset.tip = path
           list.append(row)
         }
+      }
+      const folder = isOutside(ws.current?.path) && parentOf(ws.current.path)
+      if (folder && this.backlinks && !this.trustedFolders.includes(folder)) {
+        const {path} = ws.current
+        list.append(div('backlink-scope',div('small-empty','Other notes in this outside folder are not searched.'),
+          button('Include this folder',async () => {
+            try {
+              await request('grant',{path,folder:true})
+              this.settings?.loadTrusted?.()
+              this.tagsChanged()
+            } catch (error) { showError(error) }
+          },'btn small include-folder',icon('folder-open',14),'Include this folder')))
+        list.lastChild.lastChild.dataset.tip = 'Search ' + folder + '. Its notes then open read-only without asking.'
       }
       nodes.push(list)
     } else if (ws.panel === 'outline' && ws.active?.layout) {
@@ -1152,8 +1365,10 @@ export class Shell {
       moved = false
       const area = main.getBoundingClientRect(), start = toolbar.getBoundingClientRect()
       const thickness = Math.min(start.width,start.height)
+      // The box starts behind the tab bar; its content starts below.
+      const top = area.top+parseFloat(getComputedStyle(main).paddingTop)
       const side = e => {
-        const x = e.clientX-area.left, y = e.clientY-area.top
+        const x = e.clientX-area.left, y = e.clientY-top
         if (y <= thickness) return 'top'
         return x < area.width/2 ? 'left' : 'right'
       }
@@ -1169,7 +1384,7 @@ export class Shell {
         toggleClass(preview,'vertical',destination !== 'top')
         const offset = preview.firstChild.offsetLeft + preview.firstChild.offsetWidth/2
         const x = clamp(e.clientX-area.left-offset,0,Math.max(0,docks.clientWidth-preview.offsetWidth))
-        const y = clamp(e.clientY-area.top-offset,0,Math.max(0,docks.clientHeight-preview.offsetHeight))
+        const y = clamp(e.clientY-top-offset,0,Math.max(0,docks.clientHeight-preview.offsetHeight))
         preview.style.transform = 'translate3d('+x+'px,'+y+'px,0)'
       }
       const finish = e => {
@@ -1194,37 +1409,51 @@ export class Shell {
     const note = ws.current
     for (const item of $$('.tab')) toggleClass(item,'dirty',ws.notes.get(item.dataset.path)?.dirty)
     const status = $('#status')
-    status.hidden = !note || !ws.prefs.statusBar
+    const outside = !!note && isOutside(note.path)
+    // An outside note is only identified, and unlocked for editing, here.
+    status.hidden = !note || (!ws.prefs.statusBar && !outside)
     if (!note) return
     const {dirty,error,saving,virtual,path} = note
     const parent = parentOf(path)
-    const crumbs = button('Reveal current note',() => {
+    const crumbs = outside ? span('crumbs outside-crumbs',icon('external-link',14),
+      label(parentOf(path) || '/'),icon('chevron-right',12),label(nameOf(path))) : button('Reveal current note',() => {
       if (!this.left) this.toggle('left')
       ws.reveal(path)
       this.folded.delete('files')
       this.tree()
       this.revealTab()
     },'crumbs',icon('folder',14),label(parent || ws.name),icon('chevron-right',12),label(titleOf(path)))
-    crumbs.dataset.tip = isOutside(path) ? path : ws.root + '/' + path
-    if (isOutside(path) || ws.single) {
+    crumbs.dataset.tip = outside ? path : ws.root + '/' + path
+    if (ws.single && !outside) {
       crumbs.onclick = null
-      crumbs.disabled = !ws.single
-      crumbs.replaceChildren(icon(ws.single ? 'folder' : 'external-link',14),
-        label(ws.single ? ws.single.display || ws.single.folder : nameOf(parentOf(path)) || parentOf(path)),icon('chevron-right',12),label(nameOf(path)))
+      crumbs.replaceChildren(icon('folder',14),
+        label(ws.single.display || ws.single.folder),icon('chevron-right',12),label(nameOf(path)))
     }
     const chips = []
     const lock = ws.hardLock(path)
     if (ws.single) chips.push(span('status-chip single-chip',icon('file-text',13),'Single note'))
-    if (isOutside(path)) chips.push(span('status-chip outside-chip',icon('external-link',13),'Outside vault'))
-    if (ws.readOnly && !isOutside(path)) chips.push(span('status-chip lock-chip',icon('lock',13),'Read-only vault'))
-    else if (lock) chips.push(span('status-chip lock-chip',icon('lock',13),note.denied ? 'No access' : 'Locked'))
+    const editing = outside && !lock && ws.grants.get(path) === 'edit'
+    if (outside) chips.push(span('status-chip outside-chip',icon('external-link',13),
+      'Outside vault' + (lock || note.denied ? '' : editing ? ' · Editing' : ' · Read-only')))
+    if (ws.readOnly && !outside) chips.push(span('status-chip lock-chip',icon('lock',13),'Read-only vault'))
+    else if (lock) chips.push(span('status-chip lock-chip',icon('lock',13),note.denied ? 'No access' : outside ? 'Locked · ' + lock : 'Locked'))
     for (const chip of chips) if (chip.classList.contains('lock-chip')) chip.dataset.tip = lock || ws.readOnly
+    if (outside && !note.denied) {
+      const action = (name,symbol,cls,run,tip) => {
+        const node = button(name,run,'status-action '+cls,icon(symbol,14),span('action-label',name))
+        node.dataset.tip = tip
+        chips.push(node)
+      }
+      if (!editing && !lock) action('Allow editing','lock-open','allow-editing',
+        () => ws.allowEditing(path).catch(showError),'Allow editing until Paper Kite closes')
+      action('Open folder as vault','folder-open','open-folder',() => ws.switch(null,parentOf(path)),'Open folder as vault')
+    }
     if (note.denied) {
       status.replaceChildren(crumbs,div('flex-space'),...chips)
       return
     }
     if (isLayout(path)) {
-      status.replaceChildren(crumbs,div('flex-space'),span('file-mode',icon('layers',14),'GDSII · Read-only'))
+      status.replaceChildren(crumbs,div('flex-space'),...(outside ? chips : []),span('file-mode',icon('layers',14),'GDSII · Read-only'))
       return
     }
     const pending = dirty || saving || error
@@ -1250,9 +1479,48 @@ export class Shell {
     lines.id = 'line-count'
     const words = span('line-count')
     words.id = 'word-count'
-    status.replaceChildren(crumbs,div('flex-space'),...chips,...(ws.prefs.wordCount && ws.markdown ? [words] : []),lines,saved,caret,mode)
+    const zoomTo = percent => {
+      ws.zoom(ws.active,percent)
+      ws.view?.focus()
+    }
+    const reset = button('Reset zoom',() => zoomTo(100),'',icon('rotate-ccw',13))
+    reset.id = 'zoom-reset'
+    reset.dataset.tip = keys('Reset zoom  Ctrl+0')
+    const level = button('Zoom level',() => {
+      const at = zoomLevels.indexOf(ws.zoomOf(ws.active))
+      const panel = menu(level,zoomLevels.map(n => [null,n+'%',() => zoomTo(n)]),'left','zoom-menu',
+        at < 0 ? zoomLevels.indexOf(100) : at)
+      panel.setAttribute('aria-label','Zoom level')
+      Array.from(panel.children).forEach((item,i) => {
+        item.setAttribute('role','menuitemradio')
+        item.setAttribute('aria-checked',String(i === at))
+        if (i === at) item.append(icon('check',15))
+      })
+    })
+    level.id = 'zoom-level'
+    level.dataset.tip = 'Zoom level'
+    level.setAttribute('aria-haspopup','menu')
+    const fit = button('Fit page',() => {
+      ws.fitPage()
+      ws.view?.focus()
+    },'fit-page',icon('fullscreen',14))
+    fit.dataset.tip = 'Fit the whole page in the pane'
+    const zoom = div('zoom-group',reset,level,ws.paged(ws.active) && fit)
+    status.replaceChildren(crumbs,div('flex-space'),...chips,zoom,...(ws.prefs.wordCount && ws.markdown ? [words] : []),lines,
+      // The chip already says that an outside note is read-only.
+      ...(outside && !ws.writable && !error ? [] : [saved]),caret,mode)
+    this.zoomState()
     this.position()
     if (count) this.stats()
+  }
+
+  // The reset button shows only while the note is zoomed.
+  zoomState() {
+    const reset = $('#zoom-reset')
+    if (!reset) return
+    const percent = this.ws.zoomOf(this.ws.active)
+    reset.hidden = percent === 100
+    $('#zoom-level').textContent = percent+'%'
   }
 
   tagsChanged() {
@@ -1265,13 +1533,15 @@ export class Shell {
   async loadBacklinks() {
     if (this.pendingLinks || this.backlinks) return
     const ws = this.ws
-    const pending = this.pendingLinks = request('link_lines')
+    const pending = this.pendingLinks = Promise.all([request('link_lines'),request('trusted')])
     try {
-      const lines = await pending
+      const [lines,trusted] = await pending
       if (pending !== this.pendingLinks) return
-      this.backlinks = backlinksByNote(lines,ws.files)
+      this.trustedFolders = trusted
+      this.backlinks = backlinksByNote(lines,ws.files,ws.root)
     } catch (error) {
       if (pending !== this.pendingLinks) return
+      this.trustedFolders = []
       this.backlinks = new Map()
       showError(error)
     }

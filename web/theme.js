@@ -39,7 +39,7 @@ export const editorColors = {
 export const defaults = {
   theme:'light', accentColor:azure, oppositeColor:'', numberedHeadings:false,
   editorLight:editorColors.light[0][1], editorDark:editorColors.dark[0][1],
-  codeFont:'mono', tabSize:4, wrap:true, highlightLine:false, noteLineNumbers:false,
+  codeFont:'mono', highlightColor:'yellow', tabSize:4, wrap:true, highlightLine:false, noteLineNumbers:false,
   spellcheck:false, wordCount:false, textAlign:'left', imageAlign:'center', tableAlign:'center', diagramAlign:'center',
   size:16, font:'sans', width:'comfortable', lineHeight:1.7, leftWidth:258, rightWidth:254,
   navigationButtons:true, favoriteButton:true, modeButton:false, pageViewButton:true, exportButton:true,
@@ -70,6 +70,7 @@ export function preferences(saved) {
   for (const [key,value] of Object.entries(defaults)) {
     if (typeof value === 'boolean' && typeof prefs[key] !== 'boolean') prefs[key] = value
   }
+  if (!['yellow','green','blue','pink','purple'].includes(prefs.highlightColor)) prefs.highlightColor = defaults.highlightColor
   if (!['left','center','right','justify'].includes(prefs.textAlign)) prefs.textAlign = defaults.textAlign
   // One shared setting came first. Carry it to each of the three that replaced it.
   for (const key of ['imageAlign','tableAlign','diagramAlign']) {
@@ -147,7 +148,7 @@ function tones(base, color, opposite, nav=false) {
     base, ink:text, body:readable(tint(.94),base,8),
     soft:readable(tint(nav ? .9 : .83),base,6.5), muted:readable(tint(nav ? .75 : .69),base,5.8),
     faint:readable(tint(nav ? .64 : .53),base,4), icon:readable(tint(nav ? .8 : .72),base,4.5),
-    line:tint(nav ? .18 : .14), stroke:tint(nav ? .29 : .22),
+    line:tint(nav ? .18 : .14), hairline:tint(.15), stroke:tint(nav ? .29 : .22),
     surface:tint(night ? .048 : .036), panel:tint(night ? .032 : .022),
     // Workspace chrome around the white editor and tab bar, a shade or two deeper than the page.
     chrome:night ? mix(base,'#000000',.32) : tint(.06),

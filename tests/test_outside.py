@@ -98,6 +98,35 @@ class OutsideTest(Base):
         with self.assertRaises(VaultError):
             ws.grant((self.root / "Back.md").as_posix())
 
+    def test_link_lines_include_only_allowed_outside_notes(self):
+        plan = self.other / "Plan.md"
+        plan.write_text("[Next](Next.md)")
+        (self.other / "Next.md").write_text("[Plan](Plan.md)")
+        ws = self.workspace()
+        ws.open()
+        self.assertEqual(ws.vault.link_lines(), {})
+        ws.grant(plan.as_posix())
+        self.assertEqual(list(ws.vault.link_lines()), [plan.as_posix()])
+        ws.grant(plan.as_posix(), folder=True)
+        self.assertEqual(set(ws.vault.link_lines()), {plan.as_posix(), (self.other / "Next.md").as_posix()})
+
+    def test_list_folder_names_folders_and_notes(self):
+        (self.root / "Inside.md").write_text("")
+        (self.other / "Sub").mkdir()
+        (self.other / ".hidden").mkdir()
+        (self.other / "Plan.md").write_text("")
+        (self.other / "data.bin").write_bytes(b"")
+        ws = self.workspace()
+        found = ws.list_folder("Inside.md", self.other.as_posix() + "/")
+        self.assertEqual([(e["name"], e["folder"]) for e in found["entries"]], [("Sub", True), ("Plan.md", False)])
+        self.assertEqual(found["parent"], self.base.as_posix())
+        self.assertEqual([e["path"] for e in ws.list_folder("Inside.md", "../Other/pl")["entries"]],
+                         [(self.other / "Plan.md").as_posix()])
+        with self.assertRaises(VaultError):
+            ws.list_folder("Inside.md", "../Other/.hidden/")
+        with self.assertRaises(Missing):
+            ws.list_folder("Inside.md", "../Nowhere/")
+
     def test_hidden_folders_and_unsupported_files_are_refused(self):
         hidden = self.base / ".ssh"
         hidden.mkdir()

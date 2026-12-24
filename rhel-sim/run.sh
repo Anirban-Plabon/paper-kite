@@ -154,8 +154,9 @@ print("refused " + (reason or "the connection was closed")); sys.exit(4)
 
 # Runs on this machine as you: listens on a socket the container can reach and
 # joins each connection to the display, trying the abstract socket first as Xlib does.
+# File descriptors must pass too: DRI3 replies carry one, and libGL waits for it forever.
 relay_py='
-import os, socket, sys, threading
+import array, os, socket, sys, threading
 path, n = sys.argv[1], sys.argv[2]
 def upstream():
     for where in ("\0/tmp/.X11-unix/X" + n, "/tmp/.X11-unix/X" + n, "/mnt/wslg/.X11-unix/X" + n):
@@ -170,10 +171,14 @@ if path == "--test":  # can this machine reach the display at all?
 def pipe(a, b):
     try:
         while True:
-            chunk = a.recv(65536)
+            chunk, extra, _, _ = a.recvmsg(65536, socket.CMSG_SPACE(64 * 4))
             if not chunk:
                 break
-            b.sendall(chunk)
+            sent = b.sendmsg([chunk], extra) if extra else 0
+            for _, _, data in extra:
+                for fd in array.array("i", data):
+                    os.close(fd)
+            b.sendall(chunk[sent:])
     except OSError:
         pass
     for s in (a, b):
@@ -221,6 +226,7 @@ kite() {
       --user "$user" --workdir "/home/$user" \
       --tmpfs /tmp:rw,nosuid,noexec \
       --tmpfs "/home/$user:rw,exec,uid=$uid,gid=$uid,size=$size" \
+      --shm-size 1g \
       --ulimit nofile=1024:1024 \
       --cap-drop ALL --security-opt no-new-privileges \
       --security-opt label=disable \

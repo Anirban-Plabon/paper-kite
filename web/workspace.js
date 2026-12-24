@@ -1,16 +1,18 @@
 import {request} from './bridge.js'
 import {createEditor, detach, redraw, setMode, synchronize, configureMode} from './editor.js'
-import {goTo,insert} from './format.js'
-import {relativeNote} from './markdown.js'
+import {copyText,goTo,insert} from './format.js'
+import {linkTarget,noteLookup,relativeNote} from './markdown.js'
 import {rebasedLinks} from './inline.js'
 import {plan} from './live.js'
+import {fitPage,pageFit} from './pages.js'
 import {fileType,isNote,isLayout,formats,extension} from './file-types.js'
 import {fileAccess,accessKey,extensionKey} from './file-access.js'
 import {openLayout} from './layout-view.js'
+import {showZoom,wheelZoom} from './zoom.js'
 import {welcome} from './welcome.js'
 import {preferences} from './theme.js'
 import {loadStyles} from './item-style.js'
-import {keys, div, icon, showError, toast, parentOf, nameOf, closePopup, modalOpen, isOutside} from './ui.js'
+import {isMac, keys, div, icon, showError, toast, parentOf, nameOf, closePopup, modalOpen, isOutside} from './ui.js'
 
 const STARTER = 'Welcome to Paper Kite.md'
 const pane = () => ({tabs:[],active:null, node:div('pane')})
@@ -31,6 +33,7 @@ export class Workspace {
     this.notes = new Map()
     this.loading = new Map()
     this.entries = []
+    this.picked = new Set()
     this.panes = []
     this.index = 0
     this.back = []
@@ -38,6 +41,7 @@ export class Workspace {
     this.epoch = 0
     this.busy = false
     this.ready = false
+    wheelZoom(this,isMac)
   }
 
   get pane() { return this.panes[this.index] }
@@ -47,6 +51,34 @@ export class Workspace {
   get tabs() { return this.panes.flatMap(p => p.tabs) }
   get files() { return this.entries.filter(e => !e.folder).map(e => e.path) }
   get folders() { return this.entries.filter(e => e.folder).map(e => e.path) }
+  paged(t) { return !!t && this.prefs.pageView && !t.source && isNote(t.path) }
+  // Zoom belongs to a tab, so the sides of a split differ even on one note. It lasts until
+  // the tab closes. A page fitted to its pane has its own zoom, which only page view uses.
+  zoomOf(t) { return this.paged(t) && t.fit || t?.zoom || 100 }
+  zoom(t, percent, point=null) {
+    closePopup()
+    t.zoom = percent
+    t.fit = null
+    if (t.view) showZoom(t.view,percent,point)
+    this.ui.zoomState()
+  }
+  fitPage(t=this.active) {
+    if (!t?.view || !this.paged(t)) return
+    t.zoom = 100
+    t.fit = pageFit(t.view)
+    fitPage(t.view,() => showZoom(t.view,this.zoomOf(t)))
+    this.ui.zoomState()
+  }
+  // A fitted page follows the size of its pane. Leaving page view drops its zoom.
+  refit(t, view) {
+    if (t.view !== view) return
+    const fit = this.paged(t) && t.fit && pageFit(view)
+    if (fit && fit !== t.fit) this.fitPage(t)
+    else {
+      showZoom(view,this.zoomOf(t))
+      this.ui.zoomState()
+    }
+  }
   get markdown() { return isNote(this.active?.path) }
   get writable() { return this.access(this.active?.path) === 'edit' }
   access(path) {
@@ -58,6 +90,23 @@ export class Workspace {
       this.entryIndex = {entries:this.entries,map:new Map(this.entries.map(e => [e.path,e]))}
     }
     return this.entryIndex.map.get(path)
+  }
+  get lookup() {
+    const {entries} = this
+    if (this.names?.entries !== entries || this.names.size !== entries.length) {
+      this.names = {entries,size:entries.length,...noteLookup(this.files)}
+    }
+    return this.names
+  }
+  linkTarget(note,url) {
+    const target = linkTarget(note,url,this.lookup,this.root)
+    // A single note's neighbours are not listed, so nothing is known to be missing.
+    return this.single && target.kind === 'missing' ? {...target,kind:'outside'} : target
+  }
+  // Notes a link can be offered for: the vault's, and outside notes already allowed.
+  linkable(from) {
+    return [...this.entries.filter(e => !e.folder && !e.denied && this.access(e.path) !== 'off'),
+      ...Array.from(this.grants.keys(),path => ({path}))].filter(({path}) => path !== from)
   }
   // Why a file cannot be written, or null. Locks come from the file system, never a guess.
   lockOf(path) {
@@ -91,6 +140,8 @@ export class Workspace {
     this.back = []
     this.forward = []
     this.selectedFolder = null
+    this.picked = new Set()
+    this.pickAnchor = null
     this.root = vault.root
     this.name = vault.name
     this.recent = vault.recent
@@ -213,13 +264,20 @@ export class Workspace {
       t.layout = openLayout(p.node,note,t)
       return
     }
-    createEditor(p.node,note,t,{
+    const view = createEditor(p.node,note,t,{
       edit:update => this.edit(note,t,update),
       cursor:view => { if (this.view === view) this.ui.cursor(view) },
       scroll:view => { if (this.view === view) this.ui.scroll(view) },
       link:url => this.followLink(url),
+      target:url => this.linkTarget(note.path,url),
+      notes:() => this.linkable(note.path),
+      allows:path => this.access(path) !== 'off',
+      files:() => this.lookup,
+      root:() => this.root.replace(/\\/g,'/').replace(/\/$/,''),
       tag:value => this.actions.search('',value),
+      refit:view => this.refit(t,view),
     },this.prefs)
+    showZoom(view,this.zoomOf(t))
   }
 
   activate(p) {
@@ -307,14 +365,15 @@ export class Workspace {
     if (!answer) return false
     const result = await request('grant',{path:found.outside,edit:answer.edit,folder:answer.folder})
     this.grants.set(result.path,result.granted)
-    if (answer.folder) this.ui.settings?.loadTrusted?.()
+    this.ui.tagsChanged()
+    this.ui.settings?.loadTrusted()
     return true
   }
 
-  async openOutside(path) {
+  async openOutside(path,options) {
     const found = await request('resolve_link',{note:path,url:'file://'+encodeURI(path.replace(/^([A-Za-z]:)/,'/$1')).replace(/#/g,'%23').replace(/\?/g,'%3F')})
     if (found.path) return this.open(found.path)
-    if (await this.allowOutside(found)) await this.open(found.outside)
+    if (await this.allowOutside(found)) await this.open(found.outside,options)
   }
 
   async allowEditing(path) {
@@ -323,6 +382,7 @@ export class Workspace {
     const note = this.notes.get(path)
     if (note) note.lock = null
     this.updateLocks()
+    this.ui.settings?.loadTrusted()
     toast('You can now edit ' + nameOf(path) + ' until Paper Kite closes.')
   }
 
@@ -344,6 +404,32 @@ export class Workspace {
     if (!source.length) return
     if (this.active) dest.push(this.active.path)
     this.open(source.pop(),{history:false})
+  }
+
+  // Copy a file's text, with changes that are not saved yet. It need not be open.
+  async copyAll(path) {
+    try {
+      const {text,denied} = this.notes.get(path) || await request('read',{path})
+      if (denied) throw Error(denied)
+      await copyText(text,isNote(path) ? 'note' : 'file')
+    } catch (error) { showError(error) }
+  }
+
+  // Files chosen together in the tree, in the order they are shown.
+  pick(paths) {
+    this.picked = new Set(paths)
+    this.ui.tree()
+  }
+
+  // Add several files as tabs and show the last one. The others load when they are chosen.
+  async openAll(paths,target=this.pane) {
+    const allowed = paths.filter(path => this.access(path) !== 'off')
+    if (!allowed.length) return toast('Enable these file types in Settings → Files.')
+    for (const path of allowed.slice(0,-1)) {
+      if (!target.tabs.some(t => t.path === path)) target.tabs.push(tab(path))
+    }
+    this.picked.clear()
+    await this.open(allowed[allowed.length-1],{target})
   }
 
   async split(path=this.active?.path) {
@@ -699,8 +785,8 @@ export class Workspace {
     if (this.files.includes(path) && fileType(name.trim()) && this.access(name.trim()) === 'off') {
       throw Error('Enable the destination file type in Settings → Files.')
     }
-    if (!await this.flush()) return
     this.checkGuideName(parentOf(path),name)
+    if (!await this.flush()) throw Error('Some changes could not be saved, so nothing was renamed.')
     const result = await request('rename',{path,name})
     if (path === result.path) return
     this.remap(path,result.path)
@@ -710,17 +796,35 @@ export class Workspace {
     this.remember()
   }
 
-  async move(path, parent, undoMove=null) {
-    if (this.busy || parentOf(path) === parent) return
-    if (!this.files.includes(path)) throw Error('Choose a saved note to move.')
-    const target = (parent ? parent + '/' : '') + nameOf(path)
-    this.checkGuideName(parent,nameOf(path))
-    if (this.notes.has(target)) throw Error('A note with this name is already open in that folder.')
+  // Move one file or several into a folder. Either all of them move or none does.
+  move(paths, parent) {
+    return this.relocate([].concat(paths).map(path => ({path,parent})))
+  }
+
+  async relocate(items, undoing=false) {
+    items = items.filter(({path,parent}) => parentOf(path) !== parent)
+    if (this.busy || !items.length) return
+    const files = this.files, moved = new Map()
+    for (const {path,parent} of items) {
+      const name = nameOf(path), target = (parent ? parent + '/' : '') + name
+      if (!files.includes(path)) throw Error('Choose a saved note to move.')
+      this.checkGuideName(parent,name)
+      if (this.access(path) === 'off') throw Error('Enable this file type in Settings → Files.')
+      if (this.notes.has(target)) throw Error('A note with this name is already open in that folder.')
+      if (items.length > 1) {
+        const lock = this.hardLock(path)
+        if (lock) throw Error('“' + name + '” is locked: ' + lock + '. Nothing was moved.')
+        if (files.includes(target) || [...moved.values()].includes(target)) {
+          throw Error('“' + name + '” would be there twice. Nothing was moved.')
+        }
+      }
+      moved.set(path,target)
+    }
     this.busy = true
     document.activeElement?.blur()
     document.body.classList.add('moving-note')
     try {
-      this.moving = this.moveFile(path,parent,target,undoMove)
+      this.moving = this.moveFiles(items,files,moved,undoing)
       await this.moving
     } finally {
       this.moving = null
@@ -729,15 +833,38 @@ export class Workspace {
     }
   }
 
-  async moveFile(path,parent,target,undoMove) {
-    if (this.access(path) === 'off') throw Error('Enable this file type in Settings → Files.')
+  async moveFiles(items,files,moved,undoing) {
     if (!await this.flush()) return
+    const done = []
+    try {
+      for (const item of items) done.push(await this.moveFile(item,files,moved))
+    } catch (error) {
+      if (!done.length) throw error
+      const back = new Map(done.map(({path,parent}) => [path,(parent ? parent + '/' : '') + nameOf(path)]))
+      const stuck = []
+      for (const item of done.reverse()) {
+        try { await this.moveFile(item,[...moved.values()],back) } catch { stuck.push(nameOf(item.path)) }
+      }
+      await this.showMoved([])
+      throw Error(error.message + (stuck.length ? ' Already moved: ' + stuck.join(', ') + '.' : ' Nothing was moved.'))
+    }
+    this.picked.clear()
+    await this.showMoved(done.map(({path}) => path))
+    const epoch = this.epoch, {parent} = items[0]
+    const undo = () => { if (epoch === this.epoch) this.relocate(done,true).catch(showError) }
+    const what = items.length === 1 ? nameOf(items[0].path) : items.length + ' files'
+    toast(undoing && items.length > 1 ? 'Moved ' + what + ' back' : 'Moved ' + what + ' to ' + (parent || this.name),undoing ? null : undo)
+  }
+
+  // Returns the item that moves the file back again.
+  async moveFile({path,parent,undo},files,moved) {
+    const target = moved.get(path)
     const note = this.notes.get(path) || await request('read',{path})
     const {text='',revision} = note
     // An immediate undo can restore the precise original spelling of every
     // destination. If the user has typed since then, rebase the current text.
-    const restore = undoMove?.revision === revision
-    const changes = !isNote(path) ? [] : restore ? undoMove.changes : rebasedLinks(text,path,target,this.files)
+    const restore = undo?.revision === revision
+    const changes = !isNote(path) ? [] : restore ? undo.changes : rebasedLinks(text,path,target,files,{moved})
     if (changes.length && this.access(path) !== 'edit') throw Error('Updating links requires write access in Settings → Files.')
     const inverse = []
     let offset = 0, updated = ''
@@ -755,21 +882,18 @@ export class Workspace {
       if (changes.length) for (const t of this.tabs) if (t.path === path) synchronize(t,changes)
     }
     this.remap(path,result.path)
+    return {path:result.path,parent:parentOf(path),undo:{revision:result.revision,changes:inverse}}
+  }
+
+  async showMoved(paths) {
     this.selectedFolder = null
-    this.reveal(result.path)
+    for (const path of paths) this.reveal(path)
     this.ui.folded.delete('files')
     this.entries = await request('tree')
     this.ui.refresh()
-    this.ui.revealNote(result.path)
+    if (paths.length) this.ui.revealNote(paths[paths.length-1])
     this.ui.tagsChanged()
     this.remember()
-    const epoch = this.epoch
-    const undo = () => {
-      if (epoch === this.epoch) {
-        this.move(result.path,parentOf(path),{revision:result.revision,changes:inverse}).catch(showError)
-      }
-    }
-    toast('Moved ' + nameOf(path) + ' to ' + (parent || this.name),undoMove ? null : undo)
   }
 
   remap(oldPath,newPath) {
@@ -799,6 +923,7 @@ export class Workspace {
     this.back = this.back.map(update)
     this.forward = this.forward.map(update)
     this.selectedFolder = update(this.selectedFolder)
+    this.picked = new Set([...this.picked].map(update))
   }
 
   async drop(path) {

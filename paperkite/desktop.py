@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import base64
 import json
+import os
+import shutil
 import sys
 import traceback
 from concurrent.futures import ThreadPoolExecutor
@@ -21,7 +23,15 @@ from PyQt5.QtCore import (
     pyqtSignal,
     pyqtSlot,
 )
-from PyQt5.QtGui import QDesktopServices, QIcon, QPageLayout, QPageSize
+from PyQt5.QtGui import (
+    QDesktopServices,
+    QIcon,
+    QOffscreenSurface,
+    QOpenGLContext,
+    QOpenGLVersionProfile,
+    QPageLayout,
+    QPageSize,
+)
 from PyQt5.QtWebChannel import QWebChannel
 from PyQt5.QtWebEngineWidgets import QWebEnginePage, QWebEngineSettings, QWebEngineView
 from PyQt5.QtWidgets import QApplication, QFileDialog, QMainWindow, QMessageBox
@@ -304,12 +314,58 @@ class Window(QMainWindow):
         event.accept()
 
 
+def emulated_gl() -> bool:
+    """Whether OpenGL is missing or drawn by the processor. Needs a QApplication."""
+    surface = QOffscreenSurface()
+    surface.create()
+    context = QOpenGLContext()
+    if not context.create() or not context.makeCurrent(surface):
+        return True
+    try:
+        profile = QOpenGLVersionProfile()
+        profile.setVersion(2, 0)
+        functions = context.versionFunctions(profile)
+        if functions is None:
+            return False
+        renderer = functions.glGetString(functions.GL_RENDERER) or ""
+    finally:
+        context.doneCurrent()
+    return any(name in renderer.lower() for name in ("llvmpipe", "softpipe", "swrast", "software"))
+
+
+def shared_memory() -> int:
+    """Free bytes of shared memory."""
+    try:
+        return shutil.disk_usage("/dev/shm").free
+    except OSError:
+        return 0
+
+
+def choose_renderer():
+    """Draw without OpenGL where it is only emulated, as in containers and remote desktops.
+
+    Emulated OpenGL redraws the whole window for each blink of the caret. On a 4K screen
+    that keeps many processor cores busy and can stall the app. Call before any web view exists.
+    """
+    if sys.platform != "linux" or "QT_QUICK_BACKEND" in os.environ or not emulated_gl():
+        return
+    # Without OpenGL whole frames pass through shared memory, and the page crashes when it
+    # runs out. Docker allows 64 MB unless told otherwise, too little for a 4K screen.
+    if shared_memory() < 512 * 1024 * 1024:
+        return
+    os.environ["QT_QUICK_BACKEND"] = "software"
+    flags = os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS", "").split()
+    if "--disable-gpu" not in flags:
+        os.environ["QTWEBENGINE_CHROMIUM_FLAGS"] = " ".join([*flags, "--disable-gpu"])
+
+
 def launch(root: Path, only: Path | None = None) -> int:
     QApplication.setAttribute(Qt.AA_EnableHighDpiScaling)
     QApplication.setAttribute(Qt.AA_UseHighDpiPixmaps)
     app = QApplication(["paperkite"])
     app.setOrganizationName("Paper Kite")
     app.setApplicationName("Paper Kite")
+    choose_renderer()
     config = Path(QStandardPaths.writableLocation(QStandardPaths.AppConfigLocation))
     window = Window(Workspace(root, config, only))
     window.show()

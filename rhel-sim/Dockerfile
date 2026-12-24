@@ -52,7 +52,8 @@ COPY ship/ /opt/ship/
 USER kiteadmin
 RUN sh /opt/ship/deploy/install-shared.sh
 USER root
-RUN cp /opt/ship/deploy/paper-kite-path.sh /etc/profile.d/paper-kite.sh
+RUN cp /opt/ship/deploy/paper-kite-path.sh /etc/profile.d/paper-kite.sh \
+    && chmod 755 /usr/local/bin/check-env
 
 USER ${USER_NAME}
 WORKDIR ${USER_HOME}

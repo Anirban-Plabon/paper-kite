@@ -1,6 +1,6 @@
-import {button, div, dropdown, el, field, icon, iconButton, span, toast, showError} from './ui.js'
+import {button, div, dropdown, el, field, icon, iconButton, nameOf, parentOf, span, toast, showError} from './ui.js'
 import {defaults, fonts, codeFonts, isHex, pageZooms, accents, complement, foreground, editorColors} from './theme.js'
-import {formats, fileIcon} from './file-types.js'
+import {formats, fileIcon, extension} from './file-types.js'
 import {fileAccess,toggleAccess,isFileSetting} from './file-access.js'
 import {request} from './bridge.js'
 
@@ -11,6 +11,8 @@ function segment(name,...children) {
 function row(name,control) {
   return div('setting-row',span('setting-label',name),control)
 }
+
+const files = count => count+(count === 1 ? ' file' : ' files')
 
 // Extra words a row answers to in search, such as a choice's full name.
 function searchable(item,words) {
@@ -30,7 +32,6 @@ export class Settings {
       ['Appearance',div('settings-page',...this.appearance())],
       ['Editor',div('settings-page',...this.editor())],
       ['Files',div('settings-page',this.files())],
-      ['Privacy',div('settings-page',this.privacy())],
     ]
     this.nav = div('setting-choices settings-nav')
     this.nav.setAttribute('role','group')
@@ -40,7 +41,7 @@ export class Settings {
       this.nav.append(button(name,() => this.show(name),'setting-choice',name))
     }
     const input = this.search = field('Search settings','','settings-query')
-    input.oninput = () => this.filter()
+    input.oninput = () => { this.filter(); this.refresh() }
     this.clear = iconButton('x','Clear search',() => this.clearSearch(),'small',15)
     const search = div('settings-search',icon('search',16),input,this.clear)
     const bar = div('settings-bar',search,this.nav)
@@ -86,9 +87,11 @@ export class Settings {
   }
 
   show(section) {
-    if (section === 'Privacy') this.loadTrusted()
+    if (section === 'General') this.loadTrusted()
     this.section = section
     this.search.value = ''
+    if (section === 'Files') this.countTypes()
+    this.refresh()
     this.filter()
   }
 
@@ -97,7 +100,7 @@ export class Settings {
     this.search.focus()
   }
 
-  filter() {
+  filter(top=true) {
     const query = this.search.value.trim().toLowerCase()
     const terms = query.split(/\s+/)
     this.clear.hidden = !this.search.value
@@ -112,7 +115,7 @@ export class Settings {
         let match = false
         for (const control of section.lastChild.children) {
           const text = (title+' '+control.textContent+' '+(control.dataset.search || '')).toLowerCase()
-          control.hidden = !!query && !terms.every(term => text.includes(term))
+          control.hidden = query ? !terms.every(term => text.includes(term)) : control.classList.contains('absent')
           if (!control.hidden) match = true
         }
         section.hidden = !match
@@ -122,10 +125,9 @@ export class Settings {
       if (!page.hidden) found = true
     })
     this.slide(this.nav)
-    // Allowed folders always belong to this vault, so the scope picker does not apply.
-    this.scope.hidden = !found || (!query && this.section === 'Privacy')
+    this.scope.hidden = !found
     this.empty.hidden = found
-    if (this.root.parentNode) this.root.parentNode.scrollTop = 0
+    if (top && this.root.parentNode) this.root.parentNode.scrollTop = 0
   }
 
   refresh() {
@@ -194,6 +196,28 @@ export class Settings {
     return item
   }
 
+  // One row that unfolds to show its specific settings. A search shows them without a click.
+  expander(name,rows,onOpen) {
+    const count = span('extension-count')
+    count.hidden = true
+    const body = div('expander-rows',...rows)
+    body.id = 'expander-'+name.toLowerCase().replace(/\W+/g,'-')
+    const toggle = button(name,() => {
+      const open = group.classList.toggle('open')
+      toggle.setAttribute('aria-expanded',String(open))
+      if (open) onOpen?.()
+    },'setting-row expander-toggle',span('setting-label',name,count),icon('chevron-down',15))
+    toggle.setAttribute('aria-expanded','false')
+    toggle.setAttribute('aria-controls',body.id)
+    const group = div('expander',toggle,body)
+    group.setRows = (rows,total) => {
+      body.replaceChildren(...rows)
+      count.textContent = total
+      count.hidden = !total
+    }
+    return group
+  }
+
   general() {
     const name = this.name = field('Profile name',this.prefs.name,'field profile-input')
     name.maxLength = 48
@@ -213,6 +237,7 @@ export class Settings {
       const files = this.ws.files.length, folders = this.ws.folders.length
       totals.textContent = files + (files === 1 ? ' file' : ' files') + '  ·  '
         + folders + (folders === 1 ? ' folder' : ' folders')
+      this.countTypes()
     }
     const reset = button('Reset display preferences',() => {
       if (this.ws.localScope) {
@@ -241,6 +266,7 @@ export class Settings {
         ['Export','exportButton'],['Find','findButton'],['Split','splitButton'],
         ['Color mode','colorModeButton'],['Clean up','cleanupButton','Remove extra blank lines button'],
       ].map(([name,key,label=name+' button']) => this.toggle(name,key,label))),
+      segment('Privacy',...this.privacy()),
       segment('Reset',reset),
     ]
   }
@@ -334,11 +360,11 @@ export class Settings {
         this.toggle('Wrap long lines','wrap'),
         searchable(row('Text width',this.choices('Text width','width',
           [['comfortable','Normal',null,'Comfortable'],['wide','Wide'],['full','Full',null,'Full width']])),'comfortable'),
-        row('Text alignment',this.choices('Text alignment','textAlign',[['left','Left','text-align-start'],
+        this.expander('Alignment',[row('Text',this.choices('Text alignment','textAlign',[['left','Left','text-align-start'],
           ['center','Center','text-align-center'],['right','Right','text-align-end'],['justify','Justify','text-align-justify']],true)),
         ...[['Pictures','Picture alignment','imageAlign'],['Tables','Table alignment','tableAlign'],
           ['Diagrams','Diagram alignment','diagramAlign']].map(([name,label,key]) => row(name,this.choices(label,key,
-          [['left','Left','text-align-start'],['center','Center','text-align-center'],['right','Right','text-align-end']],true))),
+          [['left','Left','text-align-start'],['center','Center','text-align-center'],['right','Right','text-align-end']],true)))]),
         this.toggle('Show line numbers','noteLineNumbers'),
         this.toggle('Highlight current line','highlightLine')),
       segment('Writing',
@@ -359,8 +385,14 @@ export class Settings {
 
   // A grid of Read and Write cells: one row per extension, plus a row per format
   // that sets all of its extensions at once and shows whether they agree.
+  // It lists the types found in this vault; the rest are a click, or a search, away.
   files() {
-    let pending = false
+    let pending = false, types = new Map(), all = false
+    // Where the disk itself refuses every file of a type, no setting here can allow it.
+    const refused = (ext,permission) => {
+      const found = types.get(ext)
+      return !!found && found[permission === 'write' ? 'locked' : 'denied'] === found.count
+    }
     const apply = async change => {
       pending = true
       try {
@@ -372,10 +404,13 @@ export class Settings {
     }
     const has = (mode,permission) => permission === 'write' ? mode === 'edit' : mode !== 'off'
 
-    const cell = (label,id,extensions) => ['read','write'].map(permission => {
+    const cell = (label,id,every) => ['read','write'].map(permission => {
+      const shown = () => every.length === 1 || all || this.search?.value.trim() ? every : every.filter(ext => types.has(ext))
+      const open = () => shown().filter(ext => !refused(ext,permission))
       const name = (permission === 'read' ? 'Read ' : 'Write ')+label
       const item = button(name,() => {
         // Grant to every extension unless all already have it; Write implies Read.
+        const extensions = open()
         const modes = extensions.map(ext => fileAccess(this.prefs,id,ext))
         const grant = !modes.every(mode => has(mode,permission))
         const changes = extensions.map((ext,i) => [ext,toggleAccess(modes[i],permission,grant)])
@@ -384,23 +419,37 @@ export class Settings {
       },'access-cell')
       item.setAttribute('role','checkbox')
       this.sync.push(() => {
+        const extensions = open(), blocked = !extensions.length && shown().length > 0
         const count = extensions.filter(ext => has(fileAccess(this.prefs,id,ext),permission)).length
-        item.setAttribute('aria-checked',count === extensions.length ? 'true' : count ? 'mixed' : 'false')
-        item.disabled = pending || (permission === 'write' && id === 'gds')
-        item.dataset.tip = id === 'gds' && permission === 'write' ? 'GDSII files are viewer only' : name
+        item.setAttribute('aria-checked',count && count === shown().length ? 'true' : count ? 'mixed' : 'false')
+        item.disabled = pending || blocked || (permission === 'write' && id === 'gds')
+        item.dataset.tip = id === 'gds' && permission === 'write' ? 'GDSII files are viewer only'
+          : blocked ? (permission === 'write' ? 'These files are read-only on disk' : 'You have no permission to read these files') : name
       })
       return item
     })
 
     const groups = formats.map(({id,name,extensions}) => {
+      const count = span('extension-count')
       const toggle = button(name+' extensions',() => {
         if (this.openFormats.has(id)) this.openFormats.delete(id)
         else this.openFormats.add(id)
         this.refresh()
       },'file-format-label',icon('chevron-right',14),icon(fileIcon('file'+extensions[0]),16),
-        span('truncate',name),span('extension-count',String(extensions.length)))
-      const rows = div('extension-rows',...extensions.map(ext =>
-        div('access-row extension-row',el('code','',ext),...cell(ext+' files',id,[ext]))))
+        span('truncate',name),count)
+      const rows = div('extension-rows',...extensions.map(ext => {
+        const note = span('extension-note')
+        const row = div('access-row extension-row',div('extension-name',el('code','',ext),note),...cell(ext+' files',id,[ext]))
+        this.sync.push(() => {
+          const found = types.get(ext)
+          row.classList.toggle('absent',!found && !all)
+          note.replaceChildren(...!found ? [] : [span('',files(found.count)),
+            ...found.locked ? [icon('lock',11),span('',found.locked === found.count ? 'read-only' : found.locked+' read-only')] : []])
+          if (found?.locked) note.dataset.tip = [...found.reasons].join(', ')
+          else delete note.dataset.tip
+        })
+        return row
+      }))
       rows.id = 'extensions-'+id
       toggle.setAttribute('aria-controls',rows.id)
       const group = div('file-format',div('access-row',toggle,...cell('all '+name+' files',id,extensions)),rows)
@@ -408,44 +457,98 @@ export class Settings {
         const open = this.openFormats.has(id)
         toggle.setAttribute('aria-expanded',String(open))
         group.classList.toggle('open',open)
+        const total = extensions.reduce((sum,ext) => sum+(types.get(ext)?.count || 0),0)
+        group.classList.toggle('absent',!total && !all)
+        count.textContent = total
+        count.hidden = !total
+        count.dataset.tip = files(total)+' in this vault'
       })
       return group
     })
-    return el('section','settings-section',
-      el('h3','settings-heading access-row access-heading',span('','Supported files'),span('',' Read '),span('',' Write ')),
-      div('settings-content',...groups))
+
+    const none = div('setting-row absent',span('setting-help','No supported files in this vault yet.'))
+    const more = button('Show other file types',() => {
+      all = !all
+      this.refresh()
+      this.filter(false)
+    },'setting-row more-types',span('setting-help'),icon('chevron-down',14))
+    const title = span('')
+    this.sync.push(() => {
+      title.textContent = all ? 'All supported files' : 'Files in this vault'
+      const others = formats.filter(type => !type.extensions.every(ext => types.has(ext))).length
+      none.classList.toggle('absent',all || types.size > 0)
+      more.classList.toggle('absent',!others)
+      more.classList.toggle('open',all)
+      more.firstChild.textContent = all ? 'Show only types in this vault' : 'Show other file types'
+      more.setAttribute('aria-expanded',String(all))
+    })
+    this.countTypes = () => {
+      types = new Map()
+      for (const entry of this.ws.entries) {
+        if (entry.folder) continue
+        const ext = extension(entry.path).toLowerCase()
+        const found = types.get(ext) || {count:0,locked:0,denied:0,reasons:new Set()}
+        types.set(ext,found)
+        found.count++
+        if (entry.denied) found.denied++
+        const reason = this.ws.hardLock(entry.path)
+        if (reason) {
+          found.locked++
+          found.reasons.add(reason)
+        }
+      }
+      if (this.section !== 'Files') return
+      this.refresh()
+      this.filter(false)
+    }
+    return el('section','settings-section file-types',
+      el('h3','settings-heading access-row access-heading',title,span('',' Read '),span('',' Write ')),
+      div('settings-content',none,...groups,more))
   }
 
-  // Folders whose outside notes open read-only without asking, for this vault only.
+  // What notes outside this vault may do: the rule, then the folders and notes allowed so far.
   privacy() {
-    const section = segment('Always allowed folders')
-    const content = section.lastChild
+    const value = (name,text) => div('setting-row',span('setting-label',name),span('setting-value',text))
+    const place = (symbol,path,access,remove) => {
+      const item = div('setting-row allowed-item',icon(symbol,16),
+        div('allowed-name',div('truncate',nameOf(path) || path),div('allowed-path truncate',parentOf(path) || '/')),
+        span('access-badge'+(access === 'edit' ? ' can-edit' : ''),access === 'edit' ? 'Can edit' : 'Read-only'),remove)
+      item.dataset.tip = path
+      return item
+    }
+    const empty = (text,classes='') => div('setting-row '+classes,span('setting-help',text))
+    const rules = this.expander('Notes outside this vault',[
+      value('Open a note','Asks first'),
+      value('From an allowed folder','Opens read-only'),
+      value('Edit a note','Asks each session')])
+    const folders = this.expander('Always allowed folders',[empty('Loading…')],() => this.loadTrusted())
+    const opened = this.expander('Allowed this session',[],() => this.loadTrusted())
     let task = 0
     this.loadTrusted = async () => {
       const id = ++task
-      let folders
-      try { folders = await request('trusted') } catch (error) { return showError(error) }
+      const notes = [...this.ws.grants].sort(([a],[b]) => a.localeCompare(b))
+      opened.setRows(notes.length ? notes.map(([path,access]) => {
+        const item = place('file-text',path,access)
+        item.classList.add('allowed-note')
+        return item
+      }) : [empty('No outside notes opened yet.')],notes.length)
+      let trusted
+      try { trusted = await request('trusted') } catch (error) { return showError(error) }
       if (id !== task) return
-      const rows = folders.map(folder => {
-        const remove = iconButton('x','Stop allowing '+folder,async () => {
+      folders.setRows(trusted.length ? trusted.map(folder => {
+        const item = place('folder',folder,'read',iconButton('x','Stop allowing '+folder,async () => {
           try {
             await request('untrust',{folder})
             toast('Notes in '+folder+' will ask again before they open.')
           } catch (error) { showError(error) }
           this.loadTrusted()
-        },'small untrust',15)
-        const item = div('setting-row trusted-folder',icon('folder',15),span('setting-label truncate',folder),remove)
-        item.dataset.tip = folder
+        },'small untrust',15))
+        item.classList.add('trusted-folder')
         return item
-      })
-      const help = div('setting-row trusted-help',span('setting-help',
-        'Notes in these folders open read-only without asking, in this vault only. Editing still needs your permission each session.'))
-      content.replaceChildren(help,...rows.length ? rows : [div('setting-row trusted-empty',
-        span('setting-help','No folders are always allowed. A note outside this vault asks before it opens.'))])
-      this.filter()
+      }) : [empty('None. To add one, tick “Always allow this folder” when you open an outside note.','trusted-empty')],trusted.length)
+      this.filter(false)
     }
-    content.append(div('setting-row trusted-empty',span('setting-help','Loading…')))
-    return section
+    return [rules,folders,opened]
   }
 
   focusProfile() {

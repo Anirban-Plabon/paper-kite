@@ -67,8 +67,19 @@ export function describe(state,focused,subset,{line,mark,replace,widget}) {
   const theme = document.documentElement.dataset.tones
   const editing = (from, to) => focused && selection.empty && selection.head >= from && selection.head <= to
 
-  const replaceInline = (from,to,formula) => {
+  // Links show what they lead to: an icon for a note, and a warning when it does not exist.
+  const markInline = (from,to,name,attributes) => {
+    const href = attributes?.['data-link']
+    if (!href) return mark(from,to,name,attributes)
+    const target = doc.target(href)
+    mark(from,to,name+' md-link-'+target.kind,{...attributes,
+      'data-tip':target.kind === 'missing' ? 'Note not found: '+target.path : target.kind === 'here' ? href : target.path})
+  }
+  const replaceInline = (from,to,formula,href) => {
     if (formula) replace(from,to,new Marker('formula',formula),false,false)
+    else if (href && ['note','outside','missing'].includes(doc.target(href).kind)) {
+      replace(from,to,new Marker('link',doc.target(href).kind,href))
+    }
     else replace(from,to)
   }
 
@@ -116,7 +127,7 @@ export function describe(state,focused,subset,{line,mark,replace,widget}) {
           }
         }
       }
-      renderInline(block, text, editing, mark, replaceInline)
+      renderInline(block, text, editing, markInline, replaceInline)
     } else if (kind === 'frontmatter') {
       for (let i = start; i < end; i++) line(offsets[i],'meta')
     } else if (kind === 'code') {

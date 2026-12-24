@@ -1,10 +1,13 @@
 import {undo,redo,isolateHistory} from '@codemirror/commands'
+import {EditorState,StateEffect,StateField} from '@codemirror/state'
 import {EditorView} from '@codemirror/view'
-import {DEFAULT_TABLE, FENCE, alignmentMarker, blockAt, blockSource, extraBlankLines, headingPattern, imageAlignment, diagramAlignment, listPattern, markEdit, rowMarker} from './markdown.js'
-import {placeTable} from './table-model.js'
+import {DEFAULT_TABLE, FENCE, alignmentMarker, blockAt, blockSource, extraBlankLines, headingPattern, allHighlights, emptyHighlights, highlightAt, highlightEdit, wikiName, imageAlignment, diagramAlignment, listPattern, markEdit, rowMarker} from './markdown.js'
+import {cellRanges,placeTable} from './table-model.js'
 import {context,plan} from './live.js'
-import {request,inBrowser} from './bridge.js'
-import {div, el, field, formDialog, popup, closePopup, icon, span, button, showError, keys, toast} from './ui.js'
+import {copy,request,inBrowser} from './bridge.js'
+import {linkDialog,linkLabel,linkURL,rankNotes} from './links.js'
+import {fileIcon} from './file-types.js'
+import {div, el, popup, closePopup, icon, span, button, showError, keys, toast, isOutside, titleOf, parentOf} from './ui.js'
 
 export const blocks = [
   ['text','pilcrow','Text','Plain paragraph'],
@@ -22,12 +25,13 @@ export const blocks = [
   ['code','square-code','Code block','Syntax-highlighted code'],
   ['math','sigma','Math block','LaTeX equation'],
   ['mermaid','workflow','Mermaid diagram','Flowcharts and diagrams'],
-  ['link','link','Link','URL or note link'],
+  ['link','link','Link','A note, file or web address'],
   ['filelink','external-link','Link to outside file','A note outside this vault'],
   ['h4','heading-4','Heading 4','Subheading'],
   ['h5','heading-5','Heading 5','Subheading'],
   ['h6','heading-6','Heading 6','Subheading'],
 ]
+const commands = [...blocks,['copy','clipboard-copy','Copy whole note','Put all of its text on the clipboard']]
 const markers = {bold:'**', italic:'*', strike:'~~', inline:'`', highlight:'=='}
 const prefixes = {text:'',bullet:'- ',number:'1. ',task:'- [ ] ',quote:'> ',callout:'> [!NOTE] '}
 for (let i=1; i<=6; i++) prefixes['h'+i] = '#'.repeat(i) + ' '
@@ -108,20 +112,134 @@ function toggleMark(view, delimiter) {
   } else insert(view,edit.from,edit.to,edit.insert,edit.anchor,edit.head)
 }
 
+// The heading, list or quote notation a line starts with.
+const linePrefix = text => text.match(headingPattern)?.[0] ||
+  text.match(listPattern)?.[0] || text.match(/^> *(?:\[![\w-]+\] *)?/)?.[0] || ''
+
+// The stretches of a selection that can be highlighted, each inside one line of text or one
+// table cell. Code, equations, pictures and a table's own notation are left as they are.
+function highlightParts(state) {
+  const {doc,selection} = state, {from,to} = selection.main
+  const {blocks} = state.field(plan), parts = []
+  const add = (base,text,first,last) => {
+    const start = Math.max(from-base,first), end = Math.min(to-base,last)
+    if (start < end && text.slice(start,end).trim()) parts.push({base,text,start,end,color:highlightAt(text,start,end)?.color})
+  }
+  const last = blockAt(blocks,doc.lineAt(to).number-1)
+  for (const block of blocks.slice(blockAt(blocks,doc.lineAt(from).number-1),last+1)) {
+    if (block.kind === 'line') {
+      const {text} = doc.lineAt(block.from)
+      if (!text.startsWith('<!--',block.contentStart)) add(block.from,text,block.contentStart,text.trimEnd().length)
+    } else if (block.kind === 'table') {
+      const raw = state.sliceDoc(block.from,block.to)
+      for (const row of cellRanges(raw,block.data.rows[0].length)) row.forEach((cell,i) => {
+        const text = raw.slice(cell.from,cell.to)
+        const first = text.match(i ? /^\s*/ : /^\s*\|?\s*/)[0].length
+        const end = text.replace(/(?<!\\)\|\s*$/,'').trimEnd().length
+        if (!text.startsWith('![',first)) add(block.from+cell.from,text,first,end)
+      })
+    }
+  }
+  return parts
+}
+
+function highlight(view, color) {
+  const {state} = view, {doc} = state
+  const {from,to,empty} = state.selection.main
+  const line = doc.lineAt(from), {blocks} = state.field(plan)
+  const block = blocks[blockAt(blocks,line.number-1)]
+  if (block?.kind === 'line' && to <= line.to) {
+    const start = Math.max(from-line.from,block.contentStart), end = Math.max(to-line.from,start)
+    const edit = highlightEdit(line.text,start,end,color)
+    const at = pos => line.from+pos
+    if (edit.insert == null) {
+      view.dispatch({selection:{anchor:at(edit.anchor),head:at(edit.head)}})
+      view.focus()
+    } else {
+      insert(view,at(edit.from),at(edit.to),edit.insert,at(edit.anchor),at(edit.head))
+      if (empty && edit.from === edit.to) view.dispatch({effects:openMark.of(at(edit.anchor))})
+    }
+    return
+  }
+  const parts = highlightParts(state)
+  if (!parts.length) {
+    toast(empty ? 'Select some text to highlight.' : 'Only text and table cells can be highlighted.')
+    return view.focus()
+  }
+  const remove = parts.every(part => part.color === color)
+  const changes = parts.filter(part => remove || part.color !== color).map(({base,text,start,end}) => {
+    const edit = highlightEdit(text,start,end,color)
+    return {from:base+edit.from,to:base+edit.to,insert:edit.insert}
+  })
+  const set = state.changes(changes)
+  view.dispatch({changes:set,selection:{anchor:set.mapPos(from,-1),head:set.mapPos(to,1)},
+    annotations:isolateHistory.of('full'),userEvent:'input'})
+  view.focus()
+}
+
+// A highlight opened at the caret, waiting for its first words.
+const openMark = StateEffect.define()
+const opened = StateField.define({
+  create:() => null,
+  update(value,tr) {
+    for (const effect of tr.effects) if (effect.is(openMark)) return effect.value
+    return value == null ? null : tr.changes.mapPos(value,-1)
+  },
+})
+
+// Highlight marks go away with the text they were on, also when only spaces remain.
+export const highlightCleanup = [opened,EditorState.transactionFilter.of(tr => {
+  const state = tr.startState, {doc} = state
+  if (tr.isUserEvent('undo') || tr.isUserEvent('redo') || tr.isUserEvent('input.type.compose')) return tr
+  const isText = line => {
+    const {blocks} = state.field(plan)
+    return blocks[blockAt(blocks,line.number-1)]?.kind === 'line'
+  }
+  const extra = []
+  if (!tr.docChanged) {
+    const pos = state.field(opened)
+    if (pos == null || !tr.selection || tr.selection.main.head === state.selection.main.head) return tr
+    const line = doc.lineAt(pos), offset = line.from
+    if (!isText(line)) return tr
+    const mark = emptyHighlights(line.text).find(({from,to}) => offset+from < pos && pos < offset+to)
+    const {from,to} = tr.selection.main
+    if (!mark || (from > offset+mark.from && to < offset+mark.to)) return tr
+    extra.push({from:offset+mark.from,to:offset+mark.to,insert:mark.insert})
+  } else if (tr.isUserEvent('delete') || tr.isUserEvent('input')) {
+    tr.changes.iterChanges((from,to,_a,_b,inserted) => {
+      if (from === to) return
+      const lines = [doc.lineAt(from)]
+      if (to > lines[0].to) lines.push(doc.lineAt(to))
+      for (const line of lines) {
+        if (!line.text.includes('==') || !isText(line)) continue
+        for (const {start,end,close,inner} of allHighlights(line.text)) {
+          const open = line.from+start, first = open+2, last = line.from+close, stop = line.from+end
+          if (!inner.trim() || Math.min(to,last) <= Math.max(from,first)) continue
+          const kept = doc.sliceString(first,Math.max(first,from))+doc.sliceString(Math.min(last,to),last)
+          const within = from >= first && to <= last
+          if ((kept+(within ? inserted.toString() : '')).trim()) continue
+          // What the edit itself does not remove of the two marks.
+          if (from > open) extra.push({from:open,to:Math.min(first,from)})
+          if (to < stop) extra.push({from:Math.max(last,to),to:stop})
+        }
+      }
+    })
+  }
+  return extra.length ? [tr,{changes:extra}] : tr
+})]
+
 function togglePrefix(view, id) {
   const {doc,selection} = view.state
   const {from,to,empty} = selection.main
   const first = doc.lineAt(from), last = doc.lineAt(empty ? from : to-1)
   const lines = []
   for (let n=first.number; n<=last.number; n++) lines.push(doc.line(n))
-  const prefix = text => text.match(headingPattern)?.[0] ||
-    text.match(listPattern)?.[0] || text.match(/^> *(?:\[![\w-]+\] *)?/)?.[0] || ''
   const remove = id !== 'text' && lines.every(l => {
-    const prev = prefix(l.text)
+    const prev = linePrefix(l.text)
     return id === 'task' ? /\[[ xX]\]/.test(prev) : id === 'number' ? /^\d+[.)]/.test(prev) : prev === prefixes[id]
   })
   const changes = lines.map((line,i) => {
-    const size = prefix(line.text).length
+    const size = linePrefix(line.text).length
     let replacement = prefixes[id]
     if (id === 'number') replacement = (i+1) + '. '
     if (id === 'callout' && i > 0) replacement = '> '
@@ -186,14 +304,8 @@ async function fileLink(view, from, to) {
     insert(view,from,to,text,from+text.length)
   }
   if (!inBrowser()) return place(await request('choose_link',{note}))
-  const path = field('/home/you/Notes/Plan.md')
-  formDialog('Link to outside file',[
-    el('label','form-label','File path',path),
-    el('p','dialog-message','Enter the full path of a note on the computer running Paper Kite. The link is saved as a relative path.'),
-  ],'Insert link',async () => {
-    if (!path.value.trim()) throw Error('Enter a file path.')
-    place(await request('link_path',{note,target:path.value.trim()}))
-  })
+  const doc = view.state.facet(context)
+  linkDialog(doc,{text:view.state.sliceDoc(from,to),start:(parentOf(doc.root()) || '')+'/',place:(label,url) => place({label,url})})
 }
 
 async function image(view, file) {
@@ -215,20 +327,28 @@ export function pasteImage(view, event) {
   return true
 }
 
-export function format(view, id) {
+export async function copyText(text, kind='note') {
+  if (!text) return toast('This ' + kind + ' is empty.')
+  await copy(text)
+  toast('Copied the whole ' + kind)
+}
+
+export function format(view, id, color='yellow') {
   if (!view || view.state.readOnly) return false
   const grid = document.activeElement?.closest('.md-table')?.grid
   const inTable = grid && grid.view === view
   if (inTable && Object.hasOwn(markers,id)) {
-    grid.toggleMark(markers[id])
+    grid.toggleMark(markers[id],id === 'highlight' && color)
     return true
   }
-  if (inTable && !['undo','redo','link'].includes(id)) grid.leave()
+  if (inTable && !['undo','redo','link','copy'].includes(id)) grid.leave()
   const {from,to} = view.state.selection.main
   if (id === 'undo' || id === 'redo') {
     const action = id === 'undo' ? undo : redo
     action(view)
     view.focus()
+  } else if (id === 'copy') {
+    copyText(view.state.doc.toString()).catch(showError)
   } else if (id === 'cleanup') {
     const changes = extraBlankLines(view.state.field(plan))
     if (changes.length) {
@@ -236,26 +356,21 @@ export function format(view, id) {
       toast('Removed extra blank lines')
     } else toast('No extra blank lines')
     view.focus()
-  } else if (Object.hasOwn(markers,id)) toggleMark(view,markers[id])
+  } else if (id === 'highlight') highlight(view,color)
+  else if (Object.hasOwn(markers,id)) toggleMark(view,markers[id])
   else if (Object.hasOwn(prefixes,id)) togglePrefix(view,id)
   else if (id === 'link') {
     const input = inTable && grid.cells[grid.start.row][grid.start.col].firstElementChild
     const start = input?.selectionStart, end = input?.selectionEnd
-    const text = field('Link text',input ? input.value.slice(start,end) : view.state.sliceDoc(from,to))
-    const url = field('https://… or a note path')
-    formDialog('Insert link',[
-      el('label','form-label','Text',text),el('label','form-label','Destination',url),
-    ],'Insert link',() => {
-      const href = url.value.trim().replace(/ /g,'%20')
-      if (!href) throw Error('Enter a web address or a note path.')
-      const str = '[' + (text.value || href) + '](' + href + ')'
+    const text = input ? input.value.slice(start,end) : view.state.sliceDoc(from,to)
+    linkDialog(view.state.facet(context),{text,place(label,href) {
+      const str = '[' + label + '](' + href + ')'
       if (input) {
         input.setRangeText(str,start,end,'end')
         input.focus()
         input.oninput()
-      } else insert(view,from,to,str,from+str.length)
-    })
-    if (text.value) url.focus()
+      } else if (view.dom.isConnected) insert(view,from,to,str,from+str.length)
+    }})
   } else if (id === 'filelink') {
     fileLink(view,from,to).catch(showError)
   } else if (id === 'table') {
@@ -294,10 +409,12 @@ function clear() {
 
 function choose(index) {
   if (!slash) return
-  const {view,items,from,to} = slash
-  const id = items[index]?.[0]
+  const {view,items,from,to,pick} = slash
+  const item = items[index]
   clear()
-  if (!id) return
+  if (!item) return
+  if (pick) return pick(item)
+  const [id] = item
   view.dispatch({changes:{from,to},selection:{anchor:from},userEvent:'delete'})
   format(view,id)
 }
@@ -330,16 +447,17 @@ export function updateSlash(update) {
   if (existed) clear()
   if (!view.hasFocus || !empty || (!existed && !update.docChanged)) return
   const match = state.sliceDoc(state.doc.lineAt(head).from,head).match(/(?:^|\s)\/([\w-]*)$/)
-  if (!match || ['code','mermaid','math','table'].includes(currentLine(state))) return
+  if (['code','mermaid','math','table'].includes(currentLine(state))) return
+  if (!match) return suggestLinks(view,state,head)
   const query = match[1].toLowerCase()
-  const items = blocks.filter(([id,,title,hint]) =>
+  const items = commands.filter(([id,,title,hint]) =>
     [id,title,hint].some(s => s.toLowerCase().includes(query)) || (id === 'task' && 'checkbox'.includes(query)))
   if (!items.length) return
   requestAnimationFrame(() => {
     if (state.doc !== view.state.doc || !view.hasFocus || view.state.selection.main.head !== head) return
     const rect = view.coordsAtPos(head)
     if (!rect) return
-    const panel = div('slash-list',div('menu-label','Insert block'))
+    const panel = div('slash-list',div('menu-label',items[0][0] === 'copy' ? 'Note' : 'Insert block'))
     const entries = items.map(([id,name,title,hint],index) => {
       const row = button(title,() => choose(index),'choice block-choice',
         span('block-symbol',icon(name,18)),div('',div('choice-title',title),div('choice-description',hint)))
@@ -352,6 +470,42 @@ export function updateSlash(update) {
     slash = {view,from:head-query.length-1,to:head,index:0,items,entries}
     moveSelection(0)
   })
+}
+
+// Typing [[ lists the vault's notes. Choosing one completes the link.
+function suggestLinks(view, state, head) {
+  const match = state.sliceDoc(state.doc.lineAt(head).from,head).match(/(?<![\\!])\[\[([^\[\]|#]*)$/)
+  if (!match) return
+  const items = rankNotes(state.facet(context).notes(),match[1],12)
+  if (!items.length) return
+  const from = head-match[0].length
+  // The editor may have closed the brackets already.
+  const to = head+state.sliceDoc(head,head+2).match(/^\]{0,2}/)[0].length
+  requestAnimationFrame(() => {
+    if (state.doc !== view.state.doc || !view.hasFocus || view.state.selection.main.head !== head) return
+    const rect = view.coordsAtPos(head)
+    if (!rect) return
+    const panel = div('slash-list note-list',div('menu-label','Link to note'))
+    const entries = items.map(({path},index) => {
+      const row = button(titleOf(path),() => choose(index),'choice result',
+        icon(isOutside(path) ? 'external-link' : fileIcon(path),16),
+        div('result-text',div('truncate',titleOf(path)),parentOf(path) && div('result-sub truncate',parentOf(path))))
+      row.onmousemove = () => { if (slash?.index !== index) moveSelection(index) }
+      panel.append(row)
+      return row
+    })
+    panel.onmousedown = e => e.preventDefault()
+    popup(panel,rect,'left',() => slash = null)
+    slash = {view,from,to,index:0,items,entries,pick:({path}) => completeLink(view,from,to,path).catch(showError)}
+    moveSelection(0)
+  })
+}
+
+async function completeLink(view, from, to, target) {
+  const doc = view.state.facet(context), note = doc.path(), before = view.state.doc
+  const name = !isOutside(note) && !isOutside(target) && wikiName(note,target,doc.files())
+  const text = name ? '[['+name+']]' : '['+linkLabel(target)+']('+await linkURL(doc,target)+')'
+  if (view.dom.isConnected && view.state.doc === before) insert(view,from,to,text,from+text.length)
 }
 
 export function goTo(view, position, center = false) {
@@ -367,7 +521,7 @@ export function toolbarItems(id) {
     bold:['bold','Bold','Ctrl+B'],italic:['italic','Italic','Ctrl+I'],
     strike:['strikethrough','Strikethrough','Ctrl+Shift+X'], inline:['code','Inline code','Ctrl+E'],
     highlight:['highlighter','Highlight'],link:['link','Insert link','Ctrl+L'],
-    cleanup:['brush-cleaning','Remove extra blank lines'],
+    cleanup:['brush-cleaning','Remove extra blank lines'], copy:['clipboard-copy','Copy whole note'],
   }
   const [,name,title] = blocks.find(item => item[0] === id) || []
   const [symbol,label,shortcut] = entries[id] || [name,title]

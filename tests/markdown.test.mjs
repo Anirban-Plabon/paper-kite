@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import {scanDocument, changeLine, DEFAULT_TABLE, relativeNote, rebaseLink, noteLink, blockSource, imageWidth, imageParts, markEdit} from '../web/markdown.js'
+import {scanDocument, changeLine, DEFAULT_TABLE, relativeNote, rebaseLink, noteLink, blockSource, imageWidth, imageParts, markEdit, highlightEdit, highlightAt, emptyHighlights, plainHighlights} from '../web/markdown.js'
 import {headingNumbers, alignmentMarker, noteLookup, extraBlankLines, imageAlignment, rowSource, rowMarker, diagramWidth, diagramAlignment, itemAlignment, plainItem, alignedItem} from '../web/markdown.js'
 import {tableFragment, selectedMarkdown, splitCells, parseTable, changeAxis, rectangle, selectedText, pasteCells, serializeTable, cellRanges, placeTable} from '../web/table-model.js'
 
@@ -305,4 +305,42 @@ test('diagram alignment lives in the fence info string', () => {
   assert.equal(plainItem(placed), raw)
   assert.equal(alignedItem('![a](a.png)', 'left'), '![a](a.png) <!-- paperkite-align left -->')
   assert.equal(scanDocument('```mermaid\nA\n```').blocks[0].align, undefined)
+})
+
+test('highlights take a color, change it and lose it again', () => {
+  const apply = (text,from,to,color) => {
+    const edit = highlightEdit(text,from,to,color)
+    if (edit.insert == null) return [text,edit.anchor,edit.head]
+    return [text.slice(0,edit.from)+edit.insert+text.slice(edit.to),edit.anchor,edit.head]
+  }
+  const [green,a,b] = apply('one two three',4,7,'green')
+  assert.equal(green,'one ==two==<!-- green --> three')
+  assert.equal(green.slice(a,b),'two')
+  assert.equal(highlightAt(green,a,b).color,'green')
+  const [yellow,c,d] = apply(green,a,b,'yellow')
+  assert.equal(yellow,'one ==two== three')
+  assert.equal(yellow.slice(c,d),'two')
+  assert.deepEqual(apply(yellow,c,d,'yellow'),['one two three',4,7])
+  // A caret inside recolors the whole highlight; at its end the same color steps out.
+  assert.equal(apply(green,8,8,'blue')[0],'one ==two==<!-- blue --> three')
+  assert.equal(apply(green,9,9,'green')[1],green.indexOf(' three'))
+  // Highlighting over an existing highlight never nests them.
+  assert.equal(apply('a ==b== c',0,9,'pink')[0],'==a b c==<!-- pink -->')
+  assert.equal(apply('',0,0,'purple')[0],'====<!-- purple -->')
+  // Blank selections stay as they are, an equals sign is text, and a cut through a mark takes it all.
+  assert.deepEqual(apply('a   b',1,4,'pink'),['a   b',1,4])
+  assert.equal(apply('x = 10',0,6,'pink')[0],'==x = 10==<!-- pink -->')
+  assert.equal(apply('==x = 10==<!-- pink -->',2,8,'pink')[0],'x = 10')
+  assert.equal(apply('a ==b c== d',7,11,'green')[0],'a ==b c d==<!-- green -->')
+  assert.deepEqual(emptyHighlights('a ==  ==<!-- blue --> ==b=='),[{from:2,to:21,insert:'  '}])
+  assert.equal(plainHighlights('==One==<!-- pink --> two'),'One two')
+})
+
+test('links between files that move together follow both files', () => {
+  const files = noteLookup(['A.md','B.md','sub/C.md','D.md'])
+  const moved = new Map([['A.md','new/A.md'],['B.md','new/B.md'],['sub/C.md','new/C.md']])
+  const rebase = url => rebaseLink(url,false,'A.md','new/A.md',files,false,moved)
+  assert.equal(rebase('./B.md#x'),'./B.md#x')
+  assert.equal(rebase('sub/C.md'),'C.md')
+  assert.equal(rebase('D.md'),'../D.md')
 })

@@ -11,11 +11,11 @@ type text-align-start pilcrow heading-1 heading-2 heading-3 heading-4 heading-5 
 bold italic strikethrough underline highlighter link link-2 unlink code code-xml square-code
 quote message-square-text square-dashed image image-plus table table-2 grip-vertical grip-horizontal
 sigma function-square workflow network brackets braces terminal clipboard copy trash-2 ellipsis ellipsis-vertical
-pen-line pencil square-pen eye pencil-line book-open-text refresh-cw maximize-2 minimize-2 expand
+pen-line pencil square-pen eye pencil-line book-open-text refresh-cw maximize-2 minimize-2 expand fullscreen
 clock clock-3 calendar calendar-days hard-drive external-link history sun moon monitor palette
 rotate-ccw replace replace-all wrap-text align-left align-center align-right remove-formatting
 mouse-pointer-2 type-outline text-cursor-input scan-text chart-no-axes-gantt archive-restore
-folder-input
+folder-input clipboard-copy
 text-align-center text-align-end text-align-justify merge download printer file-output
 paintbrush flower briefcase graduation-cap coffee leaf rocket flask-conical folder-heart sticky-note
 notebook-text arrow-down-to-line arrow-up-to-line layout-list book-copy

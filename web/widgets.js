@@ -52,22 +52,63 @@ export function sizeDiagram(svg, width) {
   svg.style.maxWidth = '100%'
 }
 
-// The corner handle, size tip and reset control shared by pictures and diagrams.
+// The buttons stand outside the item: a group above its top right corner, add beside the
+// middle of its right edge and resize beside the bottom right corner. The rails let the
+// group and add follow the visible part of a tall item.
+function itemTools(view, host, parts, add) {
+  const bar = div('media-tools',...parts.map(buttons => div('media-part',...buttons)))
+  bar.onmousedown = event => event.preventDefault()
+  bar.onclick = event => event.stopPropagation()
+  // Holds the hover on the way from the item to the buttons beside it.
+  const reach = div('media-reach')
+  reach.onclick = event => event.stopPropagation()
+  const place = () => {
+    const rect = host.getBoundingClientRect(), scale = rect.width/host.offsetWidth || 1
+    const room = view.scrollDOM.getBoundingClientRect()
+    // Without room beside the item, the buttons move in over its edge.
+    const inset = clamp((rect.right - room.left)/scale + 32 - view.scrollDOM.clientWidth,0,34)
+    // The group of a row item stands above the whole row, clear of taller neighbours.
+    const row = host.closest('.media-row:not(.wrapping)')
+    const rise = row ? Math.max(0,rect.top - row.getBoundingClientRect().top)/scale : 0
+    // The group of a narrow item reaches past its left edge. Keep it inside the note.
+    const hidden = (room.left - rect.right)/scale + inset - 26 + bar.offsetWidth
+    host.style.setProperty('--inset',inset+'px')
+    host.style.setProperty('--rise',rise+'px')
+    host.style.setProperty('--reach',host.offsetWidth+30+'px')
+    bar.style.transform = hidden > 0 ? `translateX(${hidden}px)` : ''
+  }
+  for (const type of ['mouseenter','mousemove','focusin']) host.addEventListener(type,place)
+  host.append(reach,div('media-rail',bar))
+  if (!add) return
+  add.onmousedown = event => event.preventDefault()
+  // Keep the buttons while the menu of add is open.
+  new MutationObserver(() => host.classList.toggle('menu-open',add.getAttribute('aria-expanded') === 'true'))
+    .observe(add,{attributeFilter:['aria-expanded']})
+  host.append(div('media-rail media-middle',add))
+}
+
+// A click on a picture, or its pencil, puts the cursor in its Markdown.
+function pictureEdit(action) {
+  return iconButton('pencil','Edit picture',action,'edit-picture',14)
+}
+
+// The resize button, size tip and reset button shared by pictures and diagrams.
 // `target` returns the element whose width changes; `save` writes a width, 0 to reset.
 function resizeControls(view, box, width, {target, limit, save}) {
   const grip = iconButton('expand', 'Resize', null, 'image-handle', 14)
+  grip.dataset.tip = 'Drag to resize'
   const tip = span('image-size')
-  const reset = iconButton('rotate-ccw','Reset size',() => save(0),'image-reset',15)
-  reset.hidden = !width
+  const reset = iconButton('rotate-ccw','Reset size',() => save(0),'image-reset',14)
+  reset.disabled = !width
   grip.onclick = event => event.stopPropagation()
   grip.onmousedown = e => {
     const node = target()
     if (!node) return
-    const size = Math.round(node.getBoundingClientRect().width)
+    const size = Math.round(node.getBoundingClientRect().width/view.scaleX)
     let current = size
     box.classList.add('resizing')
     drag(e, 'nwse-resize', event => {
-      current = clamp(Math.round(size + event.clientX - e.clientX), 48, Math.max(limit(), 48))
+      current = clamp(Math.round(size + (event.clientX - e.clientX)/view.scaleX), 48, Math.max(limit(), 48))
       node.style.width = current + 'px'
       tip.textContent = current + ' px'
       view.requestMeasure()
@@ -80,10 +121,10 @@ function resizeControls(view, box, width, {target, limit, save}) {
     const node = target()
     if (!node || !['ArrowLeft','ArrowRight'].includes(e.key)) return
     e.preventDefault()
-    save(clamp(Math.round(node.getBoundingClientRect().width) + (e.key === 'ArrowLeft' ? -16 : 16), 48, limit()))
+    save(clamp(Math.round(node.getBoundingClientRect().width/view.scaleX) + (e.key === 'ArrowLeft' ? -16 : 16), 48, limit()))
   }
-  box.append(grip,tip,reset)
-  return {reset}
+  box.append(tip,grip)
+  return {grip,reset}
 }
 
 // Adding to a row redraws its widget. Reuse pictures and drawings already
@@ -167,9 +208,17 @@ const calloutIcons = {
 }
 
 export class Marker extends WidgetType {
-  constructor(kind, label = '') { super(); this.kind = kind; this.label = label }
-  eq(other) { return this.kind === other.kind && this.label === other.label }
+  constructor(kind, label = '', href = '') { super(); this.kind = kind; this.label = label; this.href = href }
+  eq(other) { return this.kind === other.kind && this.label === other.label && this.href === other.href }
+  // The editor opens a link from its icon as it does from its text.
+  ignoreEvent() { return this.kind !== 'link' }
   toDOM(view) {
+    if (this.kind === 'link') {
+      const mark = span('link-icon link-icon-'+this.label,
+        icon({note:'file-text',outside:'external-link',missing:'unlink'}[this.label],14))
+      if (view) mark.dataset.link = this.href
+      return mark
+    }
     if (this.kind === 'heading-number') return span('heading-number',this.label+' ')
     if (this.kind === 'bullet' || this.kind === 'number') {
       const marker = this.kind === 'bullet' ? span('list-dot','•') : span('list-number',this.label)
@@ -283,9 +332,9 @@ class InlinePreview {
       pending.setAttribute('role','status')
       this.content.append(pending)
     }
-    this.editButton = iconButton('pencil','Edit ' + (math ? 'math' : 'diagram'),() => this.edit(),'edit-block',15)
+    this.editButton = iconButton('pencil','Edit ' + (math ? 'math' : 'diagram'),() => this.edit(),'edit-block',math ? 15 : 14)
     const copyButton = iconButton('copy','Copy '+(math ? 'equation' : 'diagram')+' source',
-      () => this.copySource(),'edit-block copy-preview',15)
+      () => this.copySource(),math ? 'edit-block copy-preview' : '',math ? 15 : 14)
     this.content.onclick = () => {
       if (!this.root.classList.contains('editing')) this.edit()
     }
@@ -314,14 +363,21 @@ class InlinePreview {
       div('flex-space'),shortcut('Ctrl+Enter'),done)
     this.source = div('block-source',head,this.input)
     this.editButton.hidden = view.state.readOnly
-    this.root.append(this.content,this.editButton,copyButton)
-    if (kind === 'mermaid' && !view.state.readOnly) {
-      this.sizing = resizeControls(view,this.root,this.width,{
+    this.root.append(this.content)
+    if (math) this.root.append(this.editButton,copyButton)
+    else if (view.state.readOnly) {
+      if (!options.locate) itemTools(view,this.root,[[copyButton]])
+    } else {
+      const {reset} = resizeControls(view,options.host || this.root,this.width,{
         target:() => this.content.querySelector('svg'),
         limit:() => options.limit ? options.limit() : view.contentDOM.clientWidth,
         save:width => this.saveWidth(width),
       })
-      if (!options.locate) this.root.append(besideButton(view,this.root,() => this.raw,() => this.at()))
+      this.reset = reset
+      // A row places these on its cell.
+      this.buttons = [reset,copyButton,this.editButton]
+      if (!options.locate) itemTools(view,this.root,[this.buttons],
+        besideButton(view,this.root,() => this.raw,() => this.at()))
     }
     this.preview()
   }
@@ -334,7 +390,7 @@ class InlinePreview {
     const next = diagramWidth(raw,width)
     this.width = width
     this.raw = next
-    this.sizing.reset.hidden = !width
+    this.reset.disabled = !width
     view.dispatch({changes:{from,to:from+raw.length,insert:next},annotations:isolateHistory.of('full'),userEvent:'input'})
     const svg = this.content.querySelector('svg')
     if (svg) {
@@ -354,8 +410,8 @@ class InlinePreview {
     for (const other of this.view.dom.querySelectorAll('.preview-block.editing')) {
       if (other !== this.root) other.preview.close()
     }
-    const from = this.at()
-    this.view.dispatch({selection:{anchor:from}})
+    // A cursor past the start of a row would turn the whole row into source.
+    this.view.dispatch({selection:{anchor:this.options.start ? this.options.start() : this.at()}})
     this.root.closest('.media-cell')?.classList.add('editing')
     this.root.closest('.media-row')?.classList.add('wrapping')
     this.root.prepend(this.source)
@@ -489,11 +545,11 @@ export class PreviewBlock extends WidgetType {
     if (kind !== 'image') return new InlinePreview(view,this.block,this.raw).root
     const root = div('preview-block md-' + kind)
     root.contentEditable = 'false'
-    root.onclick = event => {
-      if (event.target.closest('button')) return
+    const edit = () => {
       view.dispatch({selection:{anchor:view.posAtDOM(root)+2}})
       view.focus()
     }
+    root.onclick = event => { if (!event.target.closest('button')) edit() }
     const replace = insert => {
       if (!root.isConnected) return
       const from = view.posAtDOM(root), to = from + this.raw.length
@@ -517,9 +573,10 @@ export class PreviewBlock extends WidgetType {
     const wrapper = div('picture',image)
     if (width) wrapper.style.width = width + 'px'
     if (!view.state.readOnly) {
-      resizeControls(view,wrapper,width,{target:() => wrapper,limit:() => root.clientWidth,
+      const {reset} = resizeControls(view,wrapper,width,{target:() => wrapper,limit:() => root.clientWidth,
         save:size => replace(imageWidth(this.raw,size))})
-      wrapper.append(besideButton(view,root,() => this.raw,() => view.posAtDOM(root)))
+      itemTools(view,wrapper,[[reset,pictureEdit(edit)]],
+        besideButton(view,root,() => this.raw,() => view.posAtDOM(root)))
     }
     root.append(wrapper)
     image.onload = () => view.requestMeasure()
@@ -552,7 +609,7 @@ async function newItem(view, choice) {
   return choice === 'image' ? await chooseImage(view) : DIAGRAM
 }
 
-// The plus beside a lone picture or diagram turns it into a two-item row.
+// The plus of a lone picture or diagram turns it into a two-item row.
 function besideButton(view, root, raw, locate) {
   const node = iconButton('plus','Add a picture or diagram beside',() => addMenu(node,async choice => {
     try {
@@ -565,7 +622,6 @@ function besideButton(view, root, raw, locate) {
       if (choice === 'mermaid') editRowItem(view,from,1)
     } catch (error) { toast(error.message || String(error)) }
   }),'add-beside',15)
-  node.onmousedown = event => event.preventDefault()
   return node
 }
 
@@ -599,12 +655,6 @@ class MediaRow {
     this.cells = block.items.map((item,i) => this.cell(item,i,editable))
     this.list.replaceChildren(...this.cells.map(cell => cell.node))
     this.list.dataset.count = block.items.length
-    if (editable && block.items.length < ROW_LIMIT) {
-      const add = iconButton('plus','Add a picture or diagram to this row',() => addMenu(add,choice => this.add(choice)),
-        'add-beside',15)
-      add.onmousedown = event => event.preventDefault()
-      this.cells[this.cells.length-1].node.append(add)
-    }
   }
 
   place(align) {
@@ -628,23 +678,29 @@ class MediaRow {
     const {view} = this
     const node = div('media-cell')
     const cell = {node}
+    let buttons = [], grip
     if (item.kind === 'image') {
+      const edit = () => {
+        view.dispatch({selection:{anchor:this.from + this.offset(index) + 2}})
+        view.focus()
+      }
       const image = el('img')
       image.alt = item.alt
       image.title = item.title
       image.draggable = false
       const picture = div('picture',image)
       if (item.width) picture.style.width = item.width + 'px'
-      if (editable) resizeControls(view,picture,item.width,{target:() => picture,limit:() => this.list.clientWidth,
-        save:size => this.replaceItem(index,imageWidth(this.source(index),size))})
-      picture.onclick = event => {
-        if (event.target.closest('button')) return
-        view.dispatch({selection:{anchor:this.from + this.offset(index) + 2}})
-        view.focus()
+      if (editable) {
+        const sizing = resizeControls(view,node,item.width,{target:() => picture,limit:() => this.list.clientWidth,
+          save:size => this.replaceItem(index,imageWidth(this.source(index),size))})
+        grip = sizing.grip
+        buttons = [sizing.reset,pictureEdit(edit)]
       }
+      picture.onclick = event => { if (!event.target.closest('button')) edit() }
       node.append(picture)
       image.onload = () => view.requestMeasure()
       const failure = () => {
+        for (const button of [grip,...buttons]) button?.remove()
         picture.replaceWith(div('preview-content preview-error',icon('circle-alert'),span('','Could not display this image.')))
         view.requestMeasure()
       }
@@ -653,23 +709,26 @@ class MediaRow {
     } else {
       const raw = this.source(index)
       cell.preview = new InlinePreview(view,item,raw,{
+        host:node,
         locate:() => this.from + this.offset(index),
+        start:() => this.from,
         end:() => this.from + this.raw.length,
         limit:() => this.list.clientWidth,
         remove:() => this.remove(index),
       })
       node.append(cell.preview.root)
+      buttons = cell.preview.buttons
     }
     if (editable) {
       const count = this.block.items.length
+      const add = count < ROW_LIMIT && iconButton('plus','Add a picture or diagram after this one',
+        () => addMenu(add,choice => this.add(choice,index)),'add-beside',15)
       const left = iconButton('arrow-left','Move left',() => this.move(index,index-1),'',14)
       const right = iconButton('arrow-right','Move right',() => this.move(index,index+1),'',14)
       left.disabled = index === 0
       right.disabled = index === count-1
-      const tools = div('media-tools',left,right,
-        iconButton('x','Remove from row',() => this.remove(index),'',14))
-      tools.onmousedown = event => event.preventDefault()
-      node.append(tools)
+      itemTools(view,node,[[left,right],buttons,
+        [iconButton('x','Remove from row',() => this.remove(index),'',14)]],add)
     }
     return cell
   }
@@ -706,14 +765,14 @@ class MediaRow {
     this.edit(from => ({from:from+start-1,to:from+start+this.source(index).length}),'delete')
   }
 
-  async add(choice) {
+  async add(choice, index) {
     try {
       const item = await newItem(this.view,choice)
       if (!item || !this.root.isConnected) return
-      const last = this.block.items.length-1, at = this.offset(last) + this.source(last).length
+      const at = this.offset(index) + this.source(index).length
       const from = this.from
       this.edit(() => ({from:from+at,insert:'\n'+item}),'input')
-      if (choice === 'mermaid') editRowItem(this.view,from,last+1)
+      if (choice === 'mermaid') editRowItem(this.view,from,index+1)
     } catch (error) { toast(error.message || String(error)) }
   }
 

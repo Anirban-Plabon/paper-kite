@@ -22,6 +22,18 @@
 .note-menu kbd { margin-left: 16px }
 .menu .row-button .icon { width: 16px; color: var(--icon) }
 .menu .danger .icon { color: var(--danger) }
+.color-strips { width: 116px; padding: 6px; outline: none }
+.color-strip {
+  display: flex; width: 100%; height: 24px; padding: 0 6px; border-radius: 5px; justify-content: flex-end;
+  color: var(--ink); border: 1px solid transparent;
+}
+.color-strip + .color-strip { margin-top: 4px }
+.color-strip.yellow,.color-strip.yellow:hover:not(:disabled) { background: var(--mark-yellow) }
+.color-strip.green,.color-strip.green:hover:not(:disabled) { background: var(--mark-green) }
+.color-strip.blue,.color-strip.blue:hover:not(:disabled) { background: var(--mark-blue) }
+.color-strip.pink,.color-strip.pink:hover:not(:disabled) { background: var(--mark-pink) }
+.color-strip.purple,.color-strip.purple:hover:not(:disabled) { background: var(--mark-purple) }
+.color-strip:hover:not(:disabled),.color-strip:focus { border-color: var(--ink) }
 .menu-divider { margin: 5px 4px; height: 1px; background: var(--line) }
 .menu-label { padding: 8px 10px }
 .choice.highlight { background: var(--hover); color: var(--ink) }
@@ -89,6 +101,13 @@ body.keyboard .dropdown:focus { outline: none; border-color: var(--accent); box-
 .modal-footer { display: flex; justify-content: flex-end; align-items: center; margin-top: 24px }
 .modal-footer > button + button { margin-left: 9px }
 .source-dialog { width: 565px }
+.link-dialog { width: 520px }
+.link-results { margin: 8px 0 16px; border: 1px solid var(--line); border-radius: 10px; overflow: hidden }
+.link-list { height: min(238px,34vh); overflow: auto; padding: 0 5px 5px }
+.link-list .result,.note-list .result { padding: 6px 9px; min-height: 32px; border-radius: 7px }
+.note-list { width: 310px }
+.browse-folders { margin-right: auto }
+.browse-folders .icon { margin-right: 6px }
 .field.code-input { resize: vertical; padding: 13px; font: 14px/1.6 var(--mono); min-height: 125px; height: 236px; max-height: 48vh; white-space: pre; tab-size: 2 }
 .form-label + .code-input { margin-top: 14px }
 .conflict { width: 470px }
@@ -129,7 +148,8 @@ body.keyboard .dropdown:focus { outline: none; border-color: var(--accent); box-
   *,*::after,*::before { animation-duration: 0s !important; transition-duration: 0s !important }
 }
 
-.form-label + .dialog-message { margin-top: 16px; font-size: 12.5px }
+.form-label + .rename-hint { margin-top: 8px }
+.form-label + .dialog-message:not(.rename-hint) { margin-top: 16px; font-size: 12.5px }
 
 .style-preview {
   display: flex; align-items: center; background: var(--surface); font-size: 15px;

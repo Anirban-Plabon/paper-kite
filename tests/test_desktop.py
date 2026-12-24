@@ -18,9 +18,9 @@ class DesktopTest(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         global QApplication, Qt, QTest, QEventLoop, QTimer, QPoint, QMouseEvent, QEvent
-        global Window, Workspace, QFileDialog
-        from PyQt5.QtCore import QEvent, QEventLoop, QPoint, Qt, QTimer
-        from PyQt5.QtGui import QMouseEvent
+        global Window, Workspace, QFileDialog, QPointF, QWheelEvent
+        from PyQt5.QtCore import QEvent, QEventLoop, QPoint, QPointF, Qt, QTimer
+        from PyQt5.QtGui import QMouseEvent, QWheelEvent
         from PyQt5.QtTest import QTest
         from PyQt5.QtWidgets import QApplication, QFileDialog
 
@@ -134,6 +134,30 @@ class DesktopTest(unittest.TestCase):
             self.point(selector),
         )
         QTest.qWait(50)
+
+    def hover(self, selector):
+        QTest.mouseMove(self.window.view.focusProxy(), self.point(selector))
+        QTest.qWait(150)
+
+    def wheel(self, selector, notches, modifier=None):
+        obj = self.window.view.focusProxy()
+        pos = self.point(selector)
+        for _ in range(abs(notches)):
+            self.app.sendEvent(
+                obj,
+                QWheelEvent(
+                    QPointF(pos),
+                    QPointF(obj.mapToGlobal(pos)),
+                    QPoint(),
+                    QPoint(0, 120 if notches > 0 else -120),
+                    Qt.NoButton,
+                    modifier or Qt.NoModifier,
+                    Qt.NoScrollPhase,
+                    False,
+                ),
+            )
+            QTest.qWait(60)
+        QTest.qWait(150)
 
     def drag(self, selector, dx, dy):
         obj = self.window.view.focusProxy()
@@ -856,9 +880,11 @@ class DesktopTest(unittest.TestCase):
         self.key(Qt.Key_V, Qt.ControlModifier)
         self.key(Qt.Key_C, Qt.ControlModifier)
         self.assertEqual(self.app.clipboard().text(), "A\tB\nC\tD")
+        self.hover("th[data-col='0'] textarea")
         self.mouse(".col-grip")
         self.assertEqual(3, self.js("document.querySelectorAll('.grid .selected').length"))
         self.mouse("[aria-label='Move column right']")
+        self.hover("td[data-row='1'] textarea")
         self.mouse("td[data-row='1'] .row-grip")
         self.mouse("[aria-label='Move row down']")
         self.drag("th .col-resize", 36, 0)
@@ -889,6 +915,7 @@ class DesktopTest(unittest.TestCase):
         self.mouse(".table-tool")
         self.visible(".md-table")
         self.type("First")
+        self.hover("th[data-col='0'] textarea")
         self.mouse(".col-grip")
         self.mouse("[aria-label='Move column right']")
         self.key(Qt.Key_Z, Qt.ControlModifier)
@@ -945,7 +972,9 @@ class DesktopTest(unittest.TestCase):
             delta = self.point(end) - self.point(start)
             self.drag(start, delta.x(), delta.y())
 
+        self.hover("th[data-col='0'] textarea")
         drag_between("th[data-col='0'] .col-grip", "th[data-col='2'] .col-grip")
+        self.hover("td[data-row='1'] textarea")
         drag_between("td[data-row='1'] .row-grip", "td[data-row='2'] .row-grip")
         drag_between(
             "td[data-row='1'][data-col='1'] textarea",
@@ -956,6 +985,315 @@ class DesktopTest(unittest.TestCase):
         self.assertEqual(self.js("document.querySelector('#caret').textContent"), "B2 – C3")
         self.until(lambda: note.read_text().endswith("| E | F | D |\n| B | C | A |"))
         self.assertIn("| 2 | 3 | 1 |", note.read_text())
+
+    def test_grips_follow_the_cell_under_the_pointer(self):
+        note = self.vault / "Data.md"
+        note.write_text("# Data\n\n| 1 | 2 |\n| --- | --- |\n| A | B |\n| C | D |\n\nAfter.")
+        self.start()
+        shown = """Array.from(document.querySelectorAll('.grid-grip'))
+          .filter(grip => getComputedStyle(grip).opacity === '1')
+          .map(grip => grip.getAttribute('aria-label')).join()"""
+        self.hover("td[data-row='1'][data-col='1']")
+        self.until(lambda: self.js(shown) == "Select column 2,Select row 2")
+        self.hover("td[data-row='2'][data-col='0']")
+        self.until(lambda: self.js(shown) == "Select column 1,Select row 3")
+        self.hover("td[data-row='2'] .row-grip")
+        self.assertEqual("Select column 1,Select row 3", self.js(shown))
+        self.hover(".md-h1")
+        self.until(lambda: self.js(shown) == "")
+
+    def test_grip_follows_the_pointer_while_a_row_or_column_moves(self):
+        note = self.vault / "Data.md"
+        note.write_text("# Data\n\n| 1 | 2 | 3 |\n| --- | --- | --- |\n| A | B | C |\n| D | E | F |")
+        self.start()
+        obj = self.window.view.focusProxy()
+        state = """(() => {
+          const grips = Array.from(document.querySelectorAll('.grid-grip'))
+            .filter(grip => getComputedStyle(grip).opacity === '1')
+          const {left,top,right,bottom} = document.querySelector('.grid').getBoundingClientRect()
+          const accent = document.createElement('i')
+          accent.style.color = 'var(--accent)'
+          document.body.append(accent)
+          const moving = document.querySelector('.grid-grip.moving')
+          const colored = !!moving &&
+            getComputedStyle(moving).backgroundColor === getComputedStyle(accent).color
+          accent.remove()
+          const plus = Array.from(document.querySelectorAll('.add-col,.add-row'))
+            .filter(node => getComputedStyle(node).opacity !== '0').length
+          return {colored, plus, table:{left,top,right,bottom}, grips:grips.map(grip => {
+            const {left,top,right,bottom} = grip.getBoundingClientRect()
+            return {name:grip.getAttribute('aria-label'),x:(left+right)/2,y:(top+bottom)/2,left,top,right,bottom}
+          }), picked:Array.from(document.querySelectorAll('.selected textarea')).map(n => n.value).join('')}
+        })()"""
+
+        def move(pos):
+            self.app.sendEvent(
+                obj,
+                QMouseEvent(
+                    QEvent.MouseMove, pos, obj.mapToGlobal(pos),
+                    Qt.NoButton, Qt.LeftButton, Qt.NoModifier,
+                ),
+            )
+            QTest.qWait(80)
+            return self.js(state)
+
+        # At 100%, then on a zoomed note, where the page is scaled.
+        for zoomed in (False, True):
+            if zoomed:
+                self.wheel("td[data-row='1'] textarea", 3, Qt.ControlModifier)
+            for cell, grip, name, picked in (
+                ("th[data-col='0'] textarea", "th[data-col='0'] .col-grip", "Select column 1", 3),
+                ("td[data-row='1'] textarea", "td[data-row='1'] .row-grip", "Select row 2", 3),
+            ):
+                column = "column" in name
+                before = note.read_text()
+                self.hover(cell)
+                start = self.point(grip)
+                target = self.point("th[data-col='2']" if column else "td[data-row='2']")
+                step = QPoint(target.x() - start.x(), 9) if column else QPoint(9, target.y() - start.y())
+                axis = "x" if column else "y"
+                QTest.mousePress(obj, Qt.LeftButton, Qt.NoModifier, start)
+                QTest.qWait(35)
+                for part in (0.3, 0.6, 1):
+                    pos = QPoint(int(start.x() + step.x() * part), int(start.y() + step.y() * part))
+                    now = move(pos)
+                    self.assertEqual([name], [grip["name"] for grip in now["grips"]])
+                    self.assertAlmostEqual(getattr(pos, axis)(), now["grips"][0][axis], delta=1.5)
+                self.assertEqual(picked, len(now["picked"]))
+                self.assertTrue(now["colored"])
+                self.assertEqual(0, now["plus"])
+                landing = now["picked"]
+                # Past the end, the grip stops at the table's edge.
+                now = move(pos + (QPoint(2000, 0) if column else QPoint(0, 2000)))
+                edge = "right" if column else "bottom"
+                self.assertAlmostEqual(now["table"][edge], now["grips"][0][edge], delta=1.5)
+                move(pos)
+                QTest.mouseRelease(obj, Qt.LeftButton, Qt.NoModifier, pos)
+                QTest.qWait(250)
+                now = self.js(state)
+                self.assertNotEqual(landing, now["picked"])
+                self.assertEqual(0, self.js("document.querySelectorAll('.moving').length"))
+                self.until(lambda: note.read_text() != before)
+
+    def test_row_buttons_share_the_right_edge_and_add_after_an_item(self):
+        note = self.vault / "Row.md"
+        note.write_text(
+            "# Row\n\n<!-- paperkite-row -->\n```mermaid\nflowchart TD\n  A --> B --> C\n```\n"
+            "```mermaid\nflowchart LR\n  D --> E\n```\n<!-- /paperkite-row -->\n\nAfter.\n"
+        )
+        self.start()
+        self.visible(".media-cell:nth-child(2) svg")
+        row = self.js("document.querySelector('.media-row').getBoundingClientRect().top")
+        for i in (1, 2):
+            self.hover(f".media-cell:nth-child({i}) svg")
+            cell, group, add, resize = self.js(f"""(cell =>
+              ['','.media-tools','.add-beside','.image-handle'].map(
+                selector => selector ? cell.querySelector(selector) : cell).map(node => {{
+                const {{left,top,right,bottom}} = node.getBoundingClientRect()
+                return {{left,top,right,bottom}}
+              }}))(document.querySelector('.media-cell:nth-child({i})'))""")
+            # Outside the item, on one right edge.
+            for box in (group, add, resize):
+                self.assertAlmostEqual(cell["right"] + 30, box["right"], delta=1)
+            self.assertLessEqual(group["bottom"], row)
+            self.assertGreater(add["left"], cell["right"])
+            self.assertGreater(resize["left"], cell["right"])
+            self.assertAlmostEqual(
+                (cell["top"] + cell["bottom"]) / 2, (add["top"] + add["bottom"]) / 2, delta=1
+            )
+            self.assertLessEqual(add["bottom"], resize["top"] + 1)
+            for name in ("add-beside", "image-handle", "media-tools"):
+                self.assertTrue(
+                    self.js(f"""(node => {{
+                      const {{left,top,width,height}} = node.getBoundingClientRect()
+                      return node.contains(document.elementFromPoint(left+width/2,top+height/2))
+                    }})(document.querySelector('.media-cell:nth-child({i}) .{name}'))"""),
+                    f"{name} is covered",
+                )
+        self.assertEqual(
+            [
+                "Move left",
+                "Move right",
+                "Reset size",
+                "Copy diagram source",
+                "Edit diagram",
+                "Remove from row",
+            ],
+            self.js(
+                "Array.from(document.querySelectorAll('.media-cell:first-child .media-tools button'),"
+                "node => node.getAttribute('aria-label'))"
+            ),
+        )
+        self.hover(".media-cell .preview-content")
+        self.mouse(".media-cell .add-beside")
+        self.mouse(".menu .choice:nth-child(2)")
+        self.visible(".media-cell.editing:nth-child(2) .block-input")
+        self.until(lambda: note.read_text().count("```mermaid") == 3)
+        text = note.read_text()
+        self.assertLess(text.index("A --> B"), text.index("Idea --> Draft"))
+        self.assertLess(text.index("Idea --> Draft"), text.index("D --> E"))
+        self.key(Qt.Key_Escape)
+        self.hover(".media-cell .preview-content")
+        self.mouse(".media-cell [aria-label='Move right']")
+        self.until(
+            lambda: note.read_text().index("Idea --> Draft") < note.read_text().index("A --> B")
+        )
+        self.visible(".media-cell:nth-child(3) svg")
+        self.hover(".media-cell .preview-content")
+        self.mouse(".media-cell [aria-label='Remove from row']")
+        self.until(lambda: "Idea --> Draft" not in note.read_text())
+
+    def test_ctrl_scroll_zooms_only_the_note_under_the_pointer(self):
+        from PyQt5.QtGui import QColor, QImage
+
+        image = QImage(200, 100, QImage.Format_RGB32)
+        image.fill(QColor("#667788"))
+        self.assertTrue(image.save(str(self.vault / "a.png")))
+        lines = "\n\n".join(f"Line {i} of the note." for i in range(60))
+        note = self.vault / "Zoom.md"
+        note.write_text(f"# Zoom\n\n![A|200](a.png)\n\n{lines}\n")
+        self.start()
+        self.visible(".picture img")
+        width = "document.querySelector('.picture').getBoundingClientRect().width"
+        frame = """['#sidebar','#topbar','#toolbar','#status'].map(
+            s => {const r = document.querySelector(s).getBoundingClientRect(); return [r.width,r.height]})"""
+        # Empty at 100%, where there is nothing to reset.
+        shown = """document.querySelector('#zoom-reset').hidden ? '' :
+            document.querySelector('#zoom-level').textContent"""
+        before = self.js(frame)
+        self.assertEqual("", self.js(shown))
+        # The window keeps its size wherever the pointer is.
+        for selector in ("#sidebar", "#toolbar", "#status"):
+            self.wheel(selector, 2, Qt.ControlModifier)
+        self.assertEqual(1, self.window.view.zoomFactor())
+        self.assertAlmostEqual(200, self.js(width), delta=1)
+        self.wheel(".picture", 5, Qt.ControlModifier)
+        self.until(lambda: self.js(shown) == "150%", what="zoom of 150%")
+        self.assertAlmostEqual(300, self.js(width), delta=1)
+        self.assertEqual(1, self.window.view.zoomFactor())
+        self.assertEqual(before, self.js(frame))
+        # A resized picture is saved at its own scale.
+        self.hover(".picture")
+        self.drag(".image-handle", 60, 20)
+        self.until(lambda: "![A|240](a.png)" in note.read_text(), what="unzoomed width")
+        self.mouse("#zoom-reset")
+        self.until(lambda: self.js(shown) == "", what="zoom to reset")
+        self.assertAlmostEqual(240, self.js(width), delta=1)
+        # The percentage opens a list of levels, here with the pointer and then the keys.
+        self.assertEqual("100%", self.js("document.querySelector('#zoom-level').textContent"))
+        self.mouse("#zoom-level")
+        self.visible(".zoom-menu")
+        self.assertEqual(
+            "50%,75%,100%*,125%,150%,200%,300%",
+            self.js("""Array.from(document.querySelectorAll('.zoom-menu .choice')).map(
+              n => n.textContent.trim()+(n.getAttribute('aria-checked') === 'true' ? '*' : '')).join()"""),
+        )
+        self.mouse(".zoom-menu [aria-label='125%']")
+        self.until(lambda: self.js(shown) == "125%", what="zoom of 125%")
+        self.assertFalse(self.js("!!document.querySelector('.zoom-menu')"))
+        self.assertAlmostEqual(300, self.js(width), delta=1)
+        self.mouse("#zoom-level")
+        self.key(Qt.Key_Up)
+        self.key(Qt.Key_Up)
+        self.key(Qt.Key_Return)
+        self.until(lambda: self.js(shown) == "75%", what="zoom of 75%")
+        self.mouse("#zoom-reset")
+        self.until(lambda: self.js(shown) == "", what="zoom to reset")
+        self.wheel(".picture", -2, Qt.ControlModifier)
+        self.until(lambda: self.js(shown) == "80%", what="zoom of 80%")
+        self.key(Qt.Key_0, Qt.ControlModifier)
+        self.until(lambda: self.js(shown) == "", what="Ctrl+0 to reset")
+        # The text under the pointer stays there.
+        self.js("document.querySelector('.cm-scroller').scrollTop = 900")
+        QTest.qWait(300)
+        self.js("""(() => {
+          const box = document.querySelector('.cm-scroller').getBoundingClientRect(), y = box.top+300
+          const line = Array.from(document.querySelectorAll('.cm-line')).find(
+            n => n.textContent.startsWith('Line') && n.getBoundingClientRect().bottom > y)
+          line.id = 'held'
+          window.held = line.textContent
+        })()""")
+        top = """(n => (r => r.top+r.height/2)(n.getBoundingClientRect()))(
+            Array.from(document.querySelectorAll('.cm-line')).find(n => n.textContent === window.held))"""
+        old = self.js(top)
+        self.wheel("#held", 6, Qt.ControlModifier)
+        self.until(lambda: self.js(shown) == "160%", what="zoom of 160%")
+        self.assertAlmostEqual(old, self.js(top), delta=12)
+        # Each side of a split has its own zoom, even on the same note.
+        zooms = """Array.from(document.querySelectorAll('.pane .cm-editor'))
+            .map(n => n.dataset.zoom || '100').join()"""
+        self.key(Qt.Key_Backslash, Qt.ControlModifier)
+        self.until(lambda: self.js(zooms) == "160,100", what="a new side at 100%")
+        self.assertEqual("", self.js(shown))
+        self.wheel(".pane:last-child .cm-scroller", -2, Qt.ControlModifier)
+        self.until(lambda: self.js(zooms) == "160,80", what="zoom of the right side")
+        self.assertEqual("80%", self.js(shown))
+        self.wheel(".pane:first-child .cm-scroller", 1, Qt.ControlModifier)
+        self.until(lambda: self.js(zooms) == "170,80", what="zoom of the left side")
+        self.mouse("#zoom-reset")
+        self.until(lambda: self.js(zooms) == "170,100", what="reset of the right side only")
+        self.create("Other")
+        self.until(lambda: self.js(zooms) == "170,100", what="another note on the right")
+
+    def test_fit_page_shows_one_whole_sheet_in_its_own_pane(self):
+        lines = "\n\n".join(f"Line {i} of the note." for i in range(150))
+        (self.vault / "Pages.md").write_text(f"# Pages\n\n{lines}\n")
+        self.start()
+        self.assertFalse(self.js("!!document.querySelector('.fit-page')"))
+        self.mouse("[aria-label='Page view']")
+        self.visible(".fit-page")
+        self.until(lambda: self.js("document.querySelectorAll('.paper-sheet').length") > 3)
+        zooms = """Array.from(document.querySelectorAll('.pane .cm-editor'))
+            .map(n => Number(n.dataset.zoom || 100))"""
+        # Which sheets are wholly in view in a pane, and how much of its height they fill.
+        whole = """(index => {
+          const pane = document.querySelectorAll('.pane .cm-scroller')[index].getBoundingClientRect()
+          return Array.from(document.querySelectorAll('.pane')[index].querySelectorAll('.paper-sheet'))
+            .map((n,i) => [i,n.getBoundingClientRect()])
+            .filter(([,r]) => r.top >= pane.top && r.bottom <= pane.bottom+1 &&
+              r.left >= pane.left && r.right <= pane.right+1)
+            .map(([i,r]) => [i,r.height/pane.height])
+        })"""
+        self.assertEqual([], self.js(whole + "(0)"))
+        self.js("""(() => {
+          const pane = document.querySelector('.cm-scroller')
+          pane.scrollTop = document.querySelectorAll('.paper-sheet')[2].offsetTop + 200
+        })()""")
+        QTest.qWait(300)
+        self.mouse(".fit-page")
+        self.until(lambda: [i for i, _ in self.js(whole + "(0)")] == [2], what="the third sheet")
+        self.assertGreater(self.js(whole + "(0)")[0][1], 0.85)
+        fitted = self.js(zooms)[0]
+        self.assertLess(fitted, 100)
+        self.assertEqual(f"{fitted}%", self.js("document.querySelector('#zoom-level').textContent"))
+        # It follows the size of the pane.
+        self.window.resize(1350, 650)
+        self.until(lambda: self.js(zooms)[0] < fitted - 10, what="a smaller sheet")
+        self.until(lambda: [i for i, _ in self.js(whole + "(0)")] == [2], what="the same sheet")
+        self.window.resize(1350, 850)
+        self.until(lambda: self.js(zooms)[0] == fitted, what="the first size again")
+        # The sides of a split fit on their own.
+        self.key(Qt.Key_Backslash, Qt.ControlModifier)
+        self.until(lambda: len(self.js(zooms)) == 2 and self.js(zooms)[1] == 100)
+        # A narrow pane shows a whole sheet at 100%, unless it is short too.
+        self.window.resize(1350, 600)
+        QTest.qWait(500)
+        left = self.js(zooms)[0]
+        self.assertLess(left, 100)
+        self.assertEqual([2], [i for i, _ in self.js(whole + "(0)")])
+        self.wheel(".pane:last-child .cm-scroller", 2, Qt.ControlModifier)
+        self.until(lambda: self.js(zooms) == [left, 120], what="zoom of the right side")
+        self.mouse(".fit-page")
+        self.until(lambda: self.js(zooms) == [left, left], what="the right side to fit")
+        self.assertEqual(1, len(self.js(whole + "(1)")))
+        # The fit belongs to page view. Reset ends it.
+        self.mouse("[aria-label='Continuous view']")
+        self.until(lambda: self.js(zooms) == [100, 100], what="continuous view at 100%")
+        self.assertFalse(self.js("!!document.querySelector('.fit-page')"))
+        self.mouse("[aria-label='Page view']")
+        self.until(lambda: self.js(zooms) == [left, left], what="the fitted pages again")
+        self.mouse("#zoom-reset")
+        self.until(lambda: self.js(zooms) == [left, 100], what="reset of the right side only")
 
     def test_rename_favorite_find_trash_and_restore(self):
         self.start()
@@ -993,6 +1331,57 @@ class DesktopTest(unittest.TestCase):
         self.mouse(".tag-chip")
         self.visible(".quick-list .choice")
         self.assertIn("Roadmap", self.js("document.querySelector('.quick-list').innerText"))
+
+    def test_tab_rename_asks_before_changing_the_file_type(self):
+        self.start()
+        old = self.create("test")
+        self.type("print(1)")
+        text = "# test\n\nprint(1)"
+        self.until(lambda: old.read_text() == text)
+        new = self.vault / "test.py"
+
+        def rename(name):
+            self.js("""document.querySelector('.tab.selected').dispatchEvent(
+                new MouseEvent('contextmenu',{bubbles:true,cancelable:true,clientX:400,clientY:60}))""")
+            self.mouse(".menu [aria-label=Rename]")
+            self.visible(".modal input")
+            self.type(name)
+
+        rename("v1.2")
+        self.assertEqual("Saves as v1.2.md", self.js("document.querySelector('.rename-hint').textContent"))
+        self.key(Qt.Key_Escape)
+        rename("test.py")
+        self.key(Qt.Key_Return)
+        self.visible(".modal[aria-label='Convert to Python?']")
+        self.assertTrue(old.exists() and not new.exists())
+        self.mouse(".modal .btn.secondary")
+        self.assertTrue(old.exists() and not new.exists())
+        rename("test.py")
+        self.key(Qt.Key_Return)
+        self.visible(".modal[aria-label='Convert to Python?']")
+        self.key(Qt.Key_Return)
+        self.visible(".tab.selected[data-path='test.py']")
+        self.assertFalse(old.exists())
+        self.assertEqual(text, new.read_text())
+        self.visible(".mode-source")
+        rename("test.md")
+        self.key(Qt.Key_Return)
+        self.visible(".modal[aria-label='Convert to Markdown?']")
+        self.key(Qt.Key_Return)
+        self.visible(".tab.selected[data-path='test.md']")
+        self.visible(".mode-live .md-h1")
+
+    def test_alignment_settings_unfold_from_one_row(self):
+        self.start()
+        self.mouse(".show-settings")
+        self.mouse(".settings-nav [aria-label=Editor]")
+        shown = "document.querySelector('.textAlign').offsetHeight > 0"
+        self.visible(".settings-panel [aria-label=Alignment]")
+        self.assertFalse(self.js(shown))
+        self.mouse(".settings-panel [aria-label=Alignment]")
+        self.assertTrue(self.js(shown))
+        self.mouse(".tableAlign [data-value=right]")
+        self.assertEqual("true", self.js("document.querySelector('.tableAlign [data-value=right]').getAttribute('aria-pressed')"))
 
     def test_smart_paste_and_block_selection_preserve_markdown(self):
         from PyQt5.QtCore import QMimeData
@@ -1197,6 +1586,35 @@ class DesktopTest(unittest.TestCase):
         self.until(lambda: note.read_text() == "First\n\nSecond")
         self.key(Qt.Key_Z, Qt.ControlModifier)
         self.until(lambda: note.read_text() == text)
+
+    def test_plus_buttons_follow_the_edges_of_a_resized_table(self):
+        (self.vault / "Data.md").write_text("# Data\n\n| A | B |\n| --- | --- |\n| C | D |\n\nAfter.\n")
+        self.start()
+        self.hover("td[data-row='1'] textarea")
+        self.drag("th[data-col='0'] .col-resize", -120, 0)
+        boxes = """['.grid','.add-col','.add-row'].map(s => {
+          const {left,top,right,bottom} = document.querySelector(s).getBoundingClientRect()
+          return {left,top,right,bottom}
+        })"""
+
+        def check():
+            QTest.qWait(300)
+            grid, column, row = self.js(boxes)
+            self.assertAlmostEqual(grid["right"] + 2, column["left"], delta=2)
+            self.assertAlmostEqual(grid["top"], column["top"], delta=1.5)
+            self.assertAlmostEqual(grid["bottom"], column["bottom"], delta=1.5)
+            self.assertAlmostEqual(grid["bottom"] + 2, row["top"], delta=2)
+            self.assertAlmostEqual(grid["left"], row["left"], delta=1)
+            self.assertAlmostEqual(grid["right"], row["right"], delta=1)
+            return grid["right"] - grid["left"]
+
+        width = check()
+        # A page stretches the table to its own width.
+        self.mouse("[aria-label='Page view']")
+        self.visible(".paper-sheet")
+        self.assertNotAlmostEqual(width, check(), delta=20)
+        self.wheel(".cm-scroller", -2, Qt.ControlModifier)
+        check()
 
     def test_page_reflow_and_pdf_pagination(self):
         note = self.vault / "Pages.md"
@@ -1503,12 +1921,21 @@ class DesktopTest(unittest.TestCase):
         self.until(lambda: "```mermaid\nflowchart LR\nStart --> Result\n```" in note.read_text())
         self.assertFalse(self.js("!!document.querySelector('.block-input,.modal')"))
         self.assertIn("$$\nx^{3}\n$$", note.read_text())
+        self.hover(".md-mermaid .preview-content")
         self.mouse(".md-mermaid .edit-block")
         self.type("graph TD")
         self.key(Qt.Key_Return)
         self.type("A --> B")
         self.key(Qt.Key_Return, Qt.ControlModifier)
         self.until(lambda: "graph TD\nA --> B" in note.read_text())
+        # The new drawing has another size. Point at it once it has replaced the old one.
+        self.until(
+            lambda: (
+                "Result"
+                not in self.js("document.querySelector('.md-mermaid .preview-content').textContent")
+            )
+        )
+        self.hover(".md-mermaid .preview-content")
         self.mouse(".md-mermaid .edit-block")
         self.mouse("[aria-label='Remove block']")
         self.until(lambda: "mermaid" not in note.read_text())
@@ -1566,9 +1993,16 @@ class DesktopTest(unittest.TestCase):
         with patch.object(QFileDialog, "getOpenFileName", return_value=(str(asset), "")):
             self.mouse(".image-tool")
             self.visible(".picture img")
+        self.hover(".picture")
         self.drag(".image-handle", -100, -40)
         self.until(lambda: "![Blue sky|320](assets/Blue%20sky.png)" in note.read_text())
         self.assertEqual((self.vault / "assets" / asset.name).read_bytes(), asset.read_bytes())
+        self.hover(".picture")
+        self.drag(".image-handle", 40, 20)
+        self.until(lambda: "![Blue sky|360](assets/Blue%20sky.png)" in note.read_text())
+        self.hover(".picture")
+        self.mouse(".picture .image-reset")
+        self.until(lambda: "![Blue sky](assets/Blue%20sky.png)" in note.read_text())
         self.mouse(".cm-content .cm-line:last-child")
         self.app.clipboard().setImage(image)
         self.key(Qt.Key_V, Qt.ControlModifier)
@@ -1618,9 +2052,10 @@ class DesktopTest(unittest.TestCase):
             const rect = selector => document.querySelector(selector).getBoundingClientRect()
             const sheet = rect('#sheet'), top = rect('#topbar')
             const main = rect('#main'), right = rect('#inspector')
+            const content = main.top + parseFloat(getComputedStyle(document.querySelector('#main')).paddingTop)
             return sheet.top > 0 && sheet.right < innerWidth && top.left > sheet.left
               && top.right > right.left && top.right < sheet.right
-              && top.bottom === main.top && main.top === right.top && main.right === right.left
+              && Math.abs(top.bottom - content) < .1 && Math.abs(content - right.top) < .1 && main.right === right.left
           })()
         """)
         )
@@ -1872,7 +2307,7 @@ class DesktopTest(unittest.TestCase):
             self.js(
                 "Array.from(document.querySelectorAll('.settings-nav button'),b=>b.textContent)"
             ),
-            ["General", "Appearance", "Editor", "Files", "Privacy"],
+            ["General", "Appearance", "Editor", "Files"],
         )
         self.assertFalse(self.js("!!document.querySelector('[aria-label=\"Compact file tree\"]')"))
         self.mouse(".settings-nav [aria-label=Appearance]")
@@ -2223,6 +2658,12 @@ class DesktopTest(unittest.TestCase):
     def banner(self):
         return self.js("document.querySelector('.pane.active .note-banner')?.innerText || ''")
 
+    def outside_status(self):
+        return self.js("""(() => {
+          const status = document.querySelector('#status')
+          return status.querySelector('.outside-chip') ? status.querySelector('.crumbs').dataset.tip + ' ' + status.textContent : ''
+        })()""")
+
     def read_only(self):
         return self.js(
             "document.querySelector('.pane.active .cm-content')?.getAttribute('aria-readonly') === 'true'"
@@ -2240,15 +2681,15 @@ class DesktopTest(unittest.TestCase):
         self.assertIn(plan.as_posix(), self.js("document.querySelector('.outside-path').textContent"))
         self.assertTrue(self.js("document.activeElement.classList.contains('open-read-only')"))
         self.key(Qt.Key_Return)
-        self.visible(".pane.active .note-banner.outside")
-        self.assertIn("Read-only", self.banner())
-        self.assertIn(plan.as_posix(), self.banner())
+        self.visible("#status .outside-chip")
+        self.assertIn("Read-only", self.outside_status())
+        self.assertIn(plan.as_posix(), self.outside_status())
         self.until(lambda: self.js("document.querySelector('.tab.selected')?.dataset.path") == plan.as_posix())
         self.visible(".tab.selected .i-external-link")
         self.until(self.read_only, what="outside note opened read-only")
-        self.visible(".status-chip.outside-chip")
-        self.mouse(".pane.active .note-banner .allow-editing")
-        self.until(lambda: "Editing" in self.banner(), what="banner to show Editing")
+        self.assertEqual("", self.banner())
+        self.mouse("#status .allow-editing")
+        self.until(lambda: "Editing" in self.outside_status(), what="status bar to show Editing")
         self.until(lambda: not self.read_only(), what="editor to become editable")
         self.js("document.querySelector('.pane.active .cm-content').focus()")
         self.key(Qt.Key_End, Qt.ControlModifier)
@@ -2272,21 +2713,450 @@ class DesktopTest(unittest.TestCase):
         self.visible(".outside-dialog .outside-trust")
         self.mouse(".outside-dialog .outside-trust")
         self.mouse(".outside-dialog .open-read-only")
-        self.visible(".pane.active .note-banner.outside")
+        self.visible("#status .outside-chip")
         self.mouse(".tab[data-path='Inside.md'] .tab-open")
         self.mouse("[data-link='../Other/B.md']")
         # The folder is allowed, so B opens read-only without asking.
-        self.until(lambda: (other / "B.md").as_posix() in self.banner(), what="B to open without a dialog")
+        self.until(lambda: (other / "B.md").as_posix() in self.outside_status(), what="B to open without a dialog")
         self.assertFalse(self.js("!!document.querySelector('.outside-dialog')"))
-        self.assertIn("Read-only", self.banner())
+        self.assertIn("Read-only", self.outside_status())
         trusted = json.loads((self.config / "trusted.json").read_text())
         self.assertEqual(list(trusted.values()), [[other.as_posix()]])
         self.mouse(".show-settings")
-        self.mouse(".settings-nav [aria-label=Privacy]")
+        self.mouse(".settings-panel [aria-label='Always allowed folders']")
         self.visible(".trusted-folder")
+        self.mouse(".settings-panel [aria-label='Allowed this session']")
+        self.visible(".allowed-note")
+        self.assertEqual(["A.md", "B.md"], self.js(
+            "Array.from(document.querySelectorAll('.allowed-note .allowed-name > :first-child'), n => n.textContent)"))
         self.mouse(".trusted-folder .untrust")
         self.visible(".trusted-empty")
         self.assertEqual(json.loads((self.config / "trusted.json").read_text()), {})
+
+    def test_file_settings_list_what_the_vault_holds(self):
+        (self.vault / "Note.md").write_text("# Note")
+        (self.vault / "amp.sp").write_text("* amp")
+        (self.vault / "models.lib").write_text("* lib")
+        (self.vault / "models.lib").chmod(0o444)
+        self.start()
+        self.mouse(".show-settings")
+        self.mouse(".settings-nav [aria-label=Files]")
+        shown = "Array.from(document.querySelectorAll('.file-format'), n => n).filter(n => n.offsetHeight).length"
+        self.assertEqual(2, self.js(shown))
+        self.mouse("[aria-label='SPICE & CDL extensions']")
+        rows = "Array.from(document.querySelectorAll('.extension-row')).filter(n => n.offsetHeight).map(n => n.querySelector('code').textContent)"
+        self.assertEqual([".sp", ".lib"], self.js(rows))
+        # The disk says read-only, so Write is off and cannot be switched on.
+        state = "(() => { const c = document.querySelector(\"[aria-label='Write %s files']\"); return [c.getAttribute('aria-checked'),c.disabled] })()"
+        self.assertEqual(["false", True], self.js(state % ".lib"))
+        self.assertEqual(["true", False], self.js(state % ".sp"))
+        self.assertEqual(["mixed", False], self.js(state % "all SPICE & CDL"))
+        self.mouse(".more-types")
+        self.assertEqual(13, self.js(shown))
+        self.mouse(".more-types")
+        self.assertEqual(2, self.js(shown))
+        # A type that is switched off is not offered in the link picker's folders either.
+        self.mouse("[aria-label='Read .sp files']")
+        self.mouse(".tree-row[data-path='Note.md'] .tree-item")
+        self.visible(".tab.selected[data-path='Note.md']")
+        self.mouse(".pane.active .cm-content")
+        self.until(lambda: self.js("document.activeElement.classList.contains('cm-content')"))
+        self.key(Qt.Key_L, Qt.ControlModifier)
+        self.visible(".link-dialog")
+        self.mouse(".browse-folders")
+        self.until(lambda: "models.lib" in self.js("document.querySelector('.link-list').innerText"), what="folder listing")
+        self.assertNotIn("amp.sp", self.js("document.querySelector('.link-list').innerText"))
+
+    def test_highlight_colors_pop_up_on_hover(self):
+        note = self.vault / "Note.md"
+        note.write_text("Alpha beta\n\n- one\n- two\n")
+        self.start()
+        self.mouse(".pane.active .cm-content .cm-line")
+        self.key(Qt.Key_Home)
+        for _ in range(5):
+            self.key(Qt.Key_Right, Qt.ShiftModifier)
+        def hover():
+            QTest.mouseMove(self.window.view.focusProxy(), self.point("#toolbar [data-action=italic]"))
+            QTest.qWait(60)
+            QTest.mouseMove(self.window.view.focusProxy(), self.point(".highlight-tool"))
+            self.visible(".color-strips")
+        hover()
+        self.assertEqual(5, self.js("document.querySelectorAll('.color-strip').length"))
+        self.mouse(".color-strip.green")
+        self.until(lambda: "==Alpha==<!-- green --> beta" in note.read_text(), what="green highlight")
+        self.assertFalse(self.js("!!document.querySelector('.color-strips')"))
+        self.assertEqual("Alpha beta", self.js("document.querySelector('.cm-line').textContent"))
+        self.assertEqual("Alpha", self.js("document.querySelector('.md-highlight-green').textContent"))
+        # The button repeats the last color, so it takes this highlight off again.
+        self.mouse(".highlight-tool")
+        self.until(lambda: note.read_text().startswith("Alpha beta"), what="highlight to go")
+        # Leaving without a choice closes the popup and changes nothing.
+        hover()
+        QTest.mouseMove(self.window.view.focusProxy(), self.point(".pane.active .cm-content"))
+        self.until(lambda: not self.js("!!document.querySelector('.color-strips')"), what="popup to close")
+        # Several lines each get their own highlight, after the list notation.
+        self.key(Qt.Key_A, Qt.ControlModifier)
+        hover()
+        self.mouse(".color-strip.pink")
+        self.until(lambda: note.read_text() == "==Alpha beta==<!-- pink -->\n\n- ==one==<!-- pink -->\n- ==two==<!-- pink -->\n",
+                   what="every line highlighted")
+        self.assertIn("pink", (self.config / "preferences.json").read_text())
+
+    def test_highlight_spans_tables_and_leaves_code_alone(self):
+        table = "| Action | Key |\n| --- | --- |\n| Search | a\\|b |\n|  | Ctrl |\n"
+        text = "# Title\n\n" + table + "\nSome text\n\n```python\nx = 10\n```\n"
+        note = self.vault / "Note.md"
+        note.write_text(text)
+        self.start()
+        self.mouse(".pane.active .md-h1")
+        self.key(Qt.Key_A, Qt.ControlModifier)
+        self.mouse(".highlight-tool")
+        marked = (
+            "# ==Title==\n\n| ==Action== | ==Key== |\n| --- | --- |\n| ==Search== | ==a\\|b== |\n|  | ==Ctrl== |\n"
+            "\n==Some text==\n\n```python\nx = 10\n```\n"
+        )
+        self.until(lambda: note.read_text() == marked, what="marks inside cells only")
+        self.assertEqual(5, self.js("document.querySelectorAll('.md-table .md-highlight').length"))
+        self.assertTrue(self.js("!!document.querySelector('.md-code')"))
+        self.assertIn("Title", self.js("document.querySelector('#inspector-body').innerText"))
+        self.assertNotIn("==", self.js("document.querySelector('#inspector-body').innerText"))
+        self.mouse(".highlight-tool")
+        self.until(lambda: note.read_text() == text, what="marks removed again")
+
+    def test_same_color_repairs_a_table_and_code_broken_by_highlights(self):
+        lines = ["| A | B |", "| --- | --- |", "| c | d |", "", "```python", "x = 10", "```"]
+        note = self.vault / "Note.md"
+        note.write_text("\n".join(f"=={line}==" if line else "" for line in lines) + "\n")
+        self.start()
+        self.mouse(".pane.active .cm-line")
+        self.key(Qt.Key_A, Qt.ControlModifier)
+        self.mouse(".highlight-tool")
+        self.until(lambda: note.read_text() == "\n".join(lines) + "\n", what="plain table and code")
+        self.visible(".md-table")
+
+    def test_highlight_goes_with_its_text(self):
+        note = self.vault / "Note.md"
+        note.write_text("See ==ab==<!-- pink --> here\n\n| h |\n| --- |\n| ==c== |\n")
+        self.start()
+        self.mouse(".pane.active .cm-line")
+        self.key(Qt.Key_Home)
+        for _ in range(4):
+            self.key(Qt.Key_Right)
+        self.until(lambda: self.js("!!document.querySelector('.md-highlight-pink')"))
+        text = note.read_text
+        # Select the marked words themselves and type a space over them.
+        self.js("""(() => {
+          const node = document.querySelector('.md-highlight-pink').firstChild, range = document.createRange()
+          range.selectNodeContents(node)
+          getSelection().removeAllRanges(); getSelection().addRange(range)
+        })()""")
+        QTest.qWait(80)
+        self.key(Qt.Key_Space)
+        self.until(lambda: re.match(r"See +here\n", text()), what="mark to go with its text")
+        self.key(Qt.Key_Z, Qt.ControlModifier)
+        self.until(lambda: "==ab==<!-- pink -->" in text(), what="one undo to bring both back")
+        # The same in a table cell.
+        self.mouse(".md-table td[data-row='1'] textarea, .md-table td textarea")
+        self.js("(() => { const t = Array.from(document.querySelectorAll('.md-table textarea')).find(t => t.value === '==c=='); t.focus(); t.setSelectionRange(2,3) })()")
+        self.key(Qt.Key_Delete)
+        self.until(lambda: "==c==" not in text() and "| ==== |" not in text(), what="cell mark to go")
+        # An opened highlight that is never used leaves nothing behind.
+        self.mouse(".pane.active .cm-line")
+        self.key(Qt.Key_End)
+        self.mouse(".highlight-tool")
+        self.key(Qt.Key_Home)
+        self.until(lambda: "====" not in self.js("document.querySelector('.cm-line').textContent"), what="unused mark to go")
+
+    def test_batch_move_keeps_links_and_undoes_together(self):
+        (self.vault / "Box").mkdir()
+        texts = {"A.md": "# A\n\n[B](B.md) [D](D.md)\n", "B.md": "# B\n\n[A](A.md)\n", "C.md": "# C\n", "D.md": "# D\n"}
+        for name, text in texts.items():
+            (self.vault / name).write_text(text)
+        self.start()
+        row = ".tree-row[data-path='%s'] .tree-item"
+        self.mouse(row % "A.md")
+        self.visible(".tab.selected[data-path='A.md']")
+        self.mouse(row % "C.md", Qt.ShiftModifier)
+        self.assertEqual(3, self.js("document.querySelectorAll('.tree-row.picked').length"))
+        self.visible(".pick-bar")
+        self.drag_note("B.md", ".tree-row.folder")
+        self.until(lambda: all((self.vault / "Box" / n).exists() for n in ("A.md", "B.md", "C.md")), what="three moves")
+        self.visible(".tree-row[data-path='Box/C.md']")
+        self.assertFalse((self.vault / "A.md").exists())
+        self.assertEqual("# A\n\n[B](B.md) [D](../D.md)\n", (self.vault / "Box/A.md").read_text())
+        self.assertEqual(texts["B.md"], (self.vault / "Box/B.md").read_text())
+        self.assertFalse(self.js("!!document.querySelector('.pick-bar')"))
+        self.mouse(".toast-action")
+        self.until(lambda: all((self.vault / n).exists() for n in texts), what="undo")
+        self.visible(".tree-row[data-path='C.md']")
+        self.assertEqual(texts, {n: (self.vault / n).read_text() for n in texts})
+        # One name is taken in the folder, so nothing moves at all.
+        (self.vault / "Box/C.md").write_text("other")
+        self.key(Qt.Key_F5)
+        self.until(lambda: self.js("!!document.querySelector(\".tree-row[data-path='Box/C.md']\")"), what="refresh")
+        self.mouse(row % "B.md")
+        self.visible(".tab.selected[data-path='B.md']")
+        self.mouse(row % "C.md", Qt.ControlModifier)
+        self.drag_note("C.md", ".tree-row.folder")
+        self.until(lambda: "Nothing was moved" in (self.js("document.querySelector('.toast')?.innerText") or ""), what="refusal")
+        self.assertTrue((self.vault / "B.md").exists() and (self.vault / "C.md").exists())
+        # Dropped on the tab bar, the selection opens as tabs.
+        self.drag_note("C.md", ".tab-group")
+        self.visible(".tab.selected[data-path='C.md']")
+        self.assertTrue(self.js("['A.md','B.md','C.md'].every(p => document.querySelector(`.tab[data-path='${p}']`))"))
+        self.assertFalse(self.js("!!document.querySelector('.pick-bar')"))
+
+    def test_copy_whole_note_from_every_menu(self):
+        text = "# One\n\n**bold** and [[Two]]\n\n"
+        (self.vault / "One.md").write_text(text)
+        (self.vault / "Two.md").write_text("# Two\n")
+        self.start()
+        self.mouse(".tree-row[data-path='One.md'] .tree-item")
+        self.visible(".tab.selected[data-path='One.md']")
+        clipboard = self.app.clipboard()
+        def copied(expected, what):
+            self.until(lambda: clipboard.text() == expected, what=what)
+            clipboard.setText("cleared")
+        self.mouse("#toolbar .copy-note")
+        copied(text, "toolbar copy")
+        self.mouse("[aria-label='More actions']")
+        self.mouse(".menu [aria-label='Copy whole note']")
+        copied(text, "More actions copy")
+        for menu in (".tab[data-path='One.md']", ".tree-row[data-path='One.md']"):
+            self.js(f"document.querySelector(\"{menu}\").dispatchEvent(new MouseEvent('contextmenu',{{bubbles:true,cancelable:true,clientX:120,clientY:120}}))")
+            self.visible(".menu [aria-label='Copy whole note']")
+            self.mouse(".menu [aria-label='Copy whole note']")
+            copied(text, menu)
+        # A note that is not open can be copied from the tree.
+        self.js("document.querySelector(\".tree-row[data-path='Two.md'] .tree-options\").click()")
+        self.visible(".menu [aria-label='Copy whole note']")
+        self.mouse(".menu [aria-label='Copy whole note']")
+        copied("# Two\n", "closed note copy")
+        self.key(Qt.Key_P, Qt.ControlModifier | Qt.ShiftModifier)
+        self.visible(".quick-input")
+        self.type("copy whole")
+        self.key(Qt.Key_Return)
+        copied(text, "palette copy")
+        # The slash command removes itself and copies what was just typed.
+        self.mouse(".pane.active .cm-content")
+        self.key(Qt.Key_End, Qt.ControlModifier)
+        self.type("new /copy")
+        self.visible(".slash-list")
+        self.key(Qt.Key_Return)
+        copied(text + "new ", "slash copy")
+
+    def test_edge_strip_meets_the_tab_bar_and_scroller_has_no_ring(self):
+        self.config.mkdir(exist_ok=True)
+        (self.config / "preferences.json").write_text(json.dumps({"toolbar": False}))
+        self.start()
+        strip = """(() => {
+          const pane = document.querySelector('.pane'), bar = document.querySelector('#topbar')
+          if (!pane.classList.contains('edge-strip')) return null
+          return pane.getBoundingClientRect().left + parseFloat(getComputedStyle(pane,'::before').width)
+            - bar.getBoundingClientRect().left
+        })()"""
+        self.assertAlmostEqual(0, self.js(strip), delta=0.1)
+        # The bar keeps its round corner; the editor fills the space behind it.
+        rounded = "getComputedStyle(document.querySelector('#topbar')).borderBottomLeftRadius"
+        fill = "getComputedStyle(document.querySelector('#panes'),'::before').content"
+        self.assertNotEqual("0px", self.js(rounded))
+        self.assertNotEqual("none", self.js(fill))
+        # Source view has line numbers, which take the strip's place.
+        self.key(Qt.Key_M, Qt.ControlModifier | Qt.ShiftModifier)
+        self.visible(".mode-source .cm-gutters")
+        self.assertIsNone(self.js(strip))
+        self.assertNotEqual("0px", self.js(rounded))
+        self.assertEqual("none", self.js(fill))
+        self.assertEqual("none", self.js("""(() => {
+          const scroller = document.querySelector('.pane.active .cm-scroller')
+          scroller.focus()
+          return document.activeElement === scroller ? getComputedStyle(scroller).outlineStyle : 'not focused'
+        })()"""))
+
+    def test_emulated_opengl_is_not_used(self):
+        from paperkite import desktop
+
+        def chosen(emulated, shared=2**30, **env):
+            with (
+                patch.dict(os.environ, env, clear=True),
+                patch.object(desktop, "emulated_gl", return_value=emulated),
+                patch.object(desktop, "shared_memory", return_value=shared),
+            ):
+                desktop.choose_renderer()
+                return os.environ.get("QT_QUICK_BACKEND"), os.environ.get("QTWEBENGINE_CHROMIUM_FLAGS")
+
+        self.assertEqual(("software", "--disable-gpu"), chosen(True))
+        self.assertEqual(("software", "--a --disable-gpu"), chosen(True, QTWEBENGINE_CHROMIUM_FLAGS="--a"))
+        self.assertEqual((None, None), chosen(True, 2**26))
+        self.assertEqual((None, None), chosen(False))
+        self.assertEqual(("rhi", None), chosen(True, QT_QUICK_BACKEND="rhi"))
+
+    def test_short_tab_names_fit_without_scrolling(self):
+        for name in ("a", "b"):
+            (self.vault / f"{name}.md").write_text(name)
+        self.start()
+        for name in ("a", "b"):
+            self.mouse(f".tree-row[data-path='{name}.md'] .tree-item")
+            self.visible(f".tab.selected[data-path='{name}.md']")
+        fits = "(() => { const s = document.querySelector('.tab-strip'); return s.scrollWidth <= s.clientWidth && s.scrollLeft === 0 })()"
+        self.assertTrue(self.js(fits))
+        self.mouse(".tab[data-path='a.md'] .tab-open")
+        self.visible(".tab.selected[data-path='a.md']")
+        self.assertTrue(self.js(fits))
+
+    def test_many_tabs_shrink_to_icons_and_close_on_a_rest(self):
+        names = [f"Note number {i:02}" for i in range(18)]
+        for name in names:
+            (self.vault / f"{name}.md").write_text(name)
+        self.start()
+        shape = """(() => {
+          const strip = document.querySelector('.tab-strip')
+          const tabs = Array.from(strip.children), box = n => n.getBoundingClientRect()
+          const others = tabs.filter(t => !t.classList.contains('selected')).map(t => Math.round(box(t).width))
+          return {count:tabs.length, min:Math.min(...others), max:Math.max(...others), height:box(tabs[0]).height,
+            active:box(strip.querySelector('.selected')).width, fits:strip.scrollWidth <= strip.clientWidth,
+            compact:strip.querySelectorAll('.compact').length}
+        })()"""
+        def open_notes(some):
+            for name in some:
+                row = f".tree-row[data-path='{name}.md'] .tree-item"
+                self.js(f"document.querySelector({json.dumps(row)}).scrollIntoView({{block:'center'}})")
+                self.mouse(row)
+                self.visible(f".tab.selected[data-path='{name}.md']")
+        open_notes(names[:7])
+        some = self.js(shape)
+        self.assertTrue(some["fits"])
+        self.assertEqual(0, some["compact"])
+        self.assertLessEqual(some["max"] - some["min"], 1)
+        self.assertLess(some["max"], 110)
+        open_notes(names[7:])
+        many = self.js(shape)
+        self.assertEqual((18, 17, 30, 30), (many["count"], many["compact"], many["min"], many["height"]))
+        self.assertGreaterEqual(many["active"], 100)
+        # Out of room even for squares: only whole tabs show, and a list holds them all.
+        cut = """(() => {
+          const strip = document.querySelector('.tab-strip'), area = strip.getBoundingClientRect()
+          return Array.from(strip.children, t => t.getBoundingClientRect()).filter(r =>
+            r.right > area.left+1 && r.left < area.right-1 && (r.left < area.left-1 || r.right > area.right+1)).length
+        })()"""
+        self.window.resize(1150, 850)
+        self.visible(".all-tabs")
+        self.assertFalse(self.js(shape)["fits"])
+        self.until(lambda: self.js(cut) == 0, what="only whole tabs")
+        self.mouse(".all-tabs")
+        self.visible(".menu .choice")
+        self.assertEqual(18, self.js("document.querySelectorAll('.menu .choice').length"))
+        self.mouse(f".menu .choice[aria-label='{names[3]}']")
+        self.visible(f".tab.selected[data-path='{names[3]}.md']")
+        self.assertEqual(0, self.js(cut))
+        self.window.resize(1500, 850)
+        self.until(lambda: self.js(shape)["fits"], what="all tabs to fit again")
+        self.assertTrue(self.js("document.querySelector('.all-tabs').hidden"))
+        # A quick click in the middle of an icon opens its note.
+        target = f".tab[data-path='{names[9]}.md']"
+        self.mouse(target)
+        self.visible(f".tab.selected[data-path='{names[9]}.md']")
+        # Pointing at an icon turns it into a close button at once. It closes after a moment.
+        target = f".tab[data-path='{names[6]}.md']"
+        QTest.mouseMove(self.window.view.focusProxy(), self.point(target))
+        self.until(lambda: self.js(f"getComputedStyle(document.querySelector({json.dumps(target + ' .tab-close')})).opacity") == "1",
+                   what="close button to replace the icon")
+        QTest.qWait(320)
+        self.mouse(target)
+        self.until(lambda: self.js("document.querySelectorAll('.tab').length") == 17, what="tab to close")
+        self.assertFalse(self.js(f"!!document.querySelector({json.dumps(target)})"))
+        # More room gives the names back.
+        self.window.resize(2600, 850)
+        self.until(lambda: self.js(shape)["compact"] == 0, what="names to return")
+
+    def test_link_picker_finds_notes_and_walks_folders(self):
+        (self.vault / "Ideas").mkdir()
+        (self.vault / "Ideas" / "Blue sky.md").write_text("# Blue")
+        other = self.directory / "Other"
+        other.mkdir()
+        (other / "Plan.md").write_text("# Plan")
+        note = self.vault / "Inside.md"
+        note.write_text("# Inside\n\n")
+        self.start()
+        self.mouse(".tree-row[data-path='Inside.md'] .tree-item")
+        self.js("document.querySelector('.pane.active .cm-content').focus()")
+        self.key(Qt.Key_End, Qt.ControlModifier)
+        self.key(Qt.Key_L, Qt.ControlModifier)
+        self.visible(".link-dialog .link-list .choice")
+        self.type("blue")
+        self.until(lambda: self.js("document.querySelector('.link-list .highlight')?.innerText || ''").startswith("Blue sky"))
+        self.key(Qt.Key_Return)
+        self.until(lambda: "[Blue sky](Ideas/Blue%20sky.md)" in note.read_text(), what="vault link saved")
+        self.key(Qt.Key_L, Qt.ControlModifier)
+        self.mouse(".link-dialog .browse-folders")
+        self.mouse(".link-list .choice[aria-label='..']")
+        self.mouse(".link-list .choice[aria-label=Other]")
+        self.mouse(".link-list .choice[aria-label='Plan.md']")
+        self.until(lambda: "[Plan](../Other/Plan.md)" in note.read_text(), what="outside link saved")
+        # Addresses can still be typed as they are.
+        self.key(Qt.Key_L, Qt.ControlModifier)
+        self.visible(".link-dialog")
+        self.type("https://example.org/a")
+        self.key(Qt.Key_Return)
+        self.until(lambda: "(https://example.org/a)" in note.read_text(), what="web link saved")
+
+    def test_double_bracket_suggests_notes(self):
+        for folder in ("One", "Two"):
+            (self.vault / folder).mkdir()
+            (self.vault / folder / "Same.md").write_text(folder)
+        (self.vault / "Weekly log.md").write_text("log")
+        note = self.vault / "Inside.md"
+        note.write_text("# Inside\n\n")
+        self.start()
+        self.mouse(".tree-row[data-path='Inside.md'] .tree-item")
+        self.js("document.querySelector('.pane.active .cm-content').focus()")
+        self.key(Qt.Key_End, Qt.ControlModifier)
+        self.type("[[wee")
+        self.visible(".note-list .choice.highlight")
+        self.key(Qt.Key_Return)
+        self.until(lambda: note.read_text().endswith("[[Weekly log]]"), what="wiki link saved")
+        self.type(" [[two")
+        self.visible(".note-list .choice.highlight")
+        self.key(Qt.Key_Return)
+        # Two notes share this name, so the link names the folder.
+        self.until(lambda: note.read_text().endswith(" [[Two/Same]]"), what="link with a folder")
+
+    def test_links_show_what_they_lead_to(self):
+        (self.vault / "Here.md").write_text("# Here")
+        (self.vault / "Inside.md").write_text(
+            "# Inside\n\n[[Here]] [gone](Gone.md) [out](../Other/Plan.md) [web](https://example.org)\n")
+        self.start()
+        self.mouse(".tree-row[data-path='Inside.md'] .tree-item")
+        self.visible(".md-link-note")
+        self.assertEqual(["Here", "gone", "out", "web"], self.js(
+            "['note','missing','outside','web'].map(k => document.querySelector('.md-link-'+k)?.textContent)"))
+        self.assertEqual(3, self.js("document.querySelectorAll('.cm-content .link-icon').length"))
+        (self.vault / "Gone.md").write_text("# Back")
+        self.key(Qt.Key_F5)
+        self.until(lambda: not self.js("!!document.querySelector('.md-link-missing')"), what="link to a new note")
+        self.mouse(".link-icon-note")
+        self.visible(".tab.selected[data-path='Here.md']")
+
+    def test_outside_note_lists_backlinks(self):
+        other = self.directory / "Other"
+        other.mkdir()
+        plan = other / "Plan.md"
+        plan.write_text("# Plan\n")
+        (other / "Sibling.md").write_text("Back to [the plan](Plan.md)\n")
+        (self.vault / "Inside.md").write_text("# Inside\n\nSee [it](../Other/Plan.md)\n")
+        self.start()
+        self.mouse("[data-panel=backlinks]")
+        self.mouse(".md-link-outside")
+        self.mouse(".outside-dialog .open-read-only")
+        rows = "Array.from(document.querySelectorAll('.backlink'), n => n.dataset.tip)"
+        self.until(lambda: self.js(rows) == ["Inside.md"], what="backlink from the vault")
+        # The folder's other notes are read only after the person allows it.
+        self.mouse(".include-folder")
+        self.until(lambda: sorted(self.js(rows)) == sorted(["Inside.md", (other / "Sibling.md").as_posix()]),
+                   what="backlink from the outside folder")
+        self.assertFalse(self.js("!!document.querySelector('.include-folder')"))
+        self.mouse(f".backlink[data-tip='{(other / 'Sibling.md').as_posix()}']")
+        self.visible(f".tab.selected[data-path='{(other / 'Sibling.md').as_posix()}']")
 
     def test_link_to_outside_file_inserts_a_relative_path(self):
         other = self.directory / "Other"
@@ -2385,7 +3255,7 @@ class DesktopTest(unittest.TestCase):
         self.mouse(".outside-dialog .open-read-only")
         self.until(lambda: self.js("document.querySelectorAll('.tab').length") == 2,
                    what="tab strip with two notes")
-        self.mouse(".pane.active .note-banner .open-folder")
+        self.mouse("#status .open-folder")
         self.until(lambda: not self.js("document.querySelector('#workspace').classList.contains('single')"),
                    what="folder opened as a vault")
         self.visible(".tree-row[data-path='Next.md']")

@@ -366,6 +366,8 @@ class Vault:
         self.only = self.root / only.name if only is not None else None
         # Set by the workspace: checks a grant and returns the outside file.
         self.outside = _no_outside
+        # Set by the workspace: the outside notes the person has allowed, for backlinks.
+        self.outside_notes = tuple
         self._trash: dict[str, tuple[Path, Path]] = {}
         self._index: dict[str, tuple[int, int, NoteIndex]] = {}
 
@@ -702,7 +704,7 @@ class Vault:
 
     def _indexed(self, file: Path) -> NoteIndex:
         stamp = file.stat()
-        key = self._relative(file)
+        key = self._name(file)
         cached = self._index.get(key)
         if cached and cached[:2] == (stamp.st_mtime_ns, stamp.st_size):
             return cached[2]
@@ -719,6 +721,12 @@ class Vault:
                         result[self._relative(file)] = links
                 except (VaultError, OSError):
                     continue
+        for file in self.outside_notes():
+            try:
+                if links := self._indexed(file).links:
+                    result[self._name(file)] = links
+            except (VaultError, OSError):
+                continue
         return result
 
     def tags(self) -> list[dict]:

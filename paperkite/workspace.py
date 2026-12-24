@@ -27,7 +27,8 @@ from .vault import (
 )
 
 # Workspace operations both front ends expose next to VAULT_METHODS.
-WORKSPACE_METHODS = {"resolve_link", "grant", "link_path", "trusted", "untrust"}
+WORKSPACE_METHODS = {"resolve_link", "grant", "link_path", "list_folder", "trusted", "untrust"}
+MAX_LISTED = 300
 
 
 def _read(path: Path) -> dict:
@@ -79,6 +80,7 @@ class Workspace:
     def _vault(self, root: Path, only: Path | None = None) -> Vault:
         vault = Vault(root, only)
         vault.outside = self._outside
+        vault.outside_notes = self._outside_notes
         return vault
 
     @property
@@ -200,6 +202,20 @@ class Workspace:
             raise Locked(f"“{file.name}” is open read-only. Allow editing first.")
         return file
 
+    def _outside_notes(self) -> list[Path]:
+        """Outside notes the person has allowed: opened ones and those in always-allowed folders."""
+        files = {Path(path) for path in self.grants}
+        for folder in self._trusted():
+            try:
+                files.update(sorted(Path(folder).iterdir())[:MAX_LISTED])
+            except OSError:
+                continue
+        return sorted(
+            file for file in files
+            if file.suffix.lower() in NOTE_TYPES and not file.name.startswith(".")
+            and not file.is_symlink() and file.is_file() and not self._in_vault(file)
+        )
+
     def _base(self, note: str) -> Path:
         if note.startswith("/") or re.match(r"^[A-Za-z]:/", note):
             return self._check_outside(note).parent
@@ -279,6 +295,52 @@ class Workspace:
                 data[self.key] = [*folders, parent]
                 _write(self.config / "trusted.json", data)
         return {"path": key, "granted": self.grants[key]}
+
+    def list_folder(self, note: str, path: str) -> dict:
+        """Readable folders and supported files matching a partly typed path, to pick a link from.
+
+        It lists names only. Opening an outside file still needs a grant.
+        """
+        if not isinstance(path, str) or "\0" in path:
+            raise VaultError("Invalid folder path.")
+        head, slash, typed = path.replace("\\", "/").rpartition("/")
+        if not slash:
+            head, typed = path, ""
+        try:
+            given = Path(head + "/").expanduser()
+        except RuntimeError as error:
+            raise Missing("Could not find that folder.") from error
+        folder = Path(os.path.normpath(self._base(note) / given))
+        if any(part.startswith(".") for part in folder.parts[1:]):
+            raise VaultError("Hidden files and folders cannot be opened.")
+        if not folder.is_dir():
+            raise Missing("Could not find that folder.")
+        typed = typed.casefold()
+        entries = []
+        try:
+            children = sorted(folder.iterdir(), key=lambda p: p.name.casefold())
+        except PermissionError as error:
+            raise Denied(f"Permission denied: {folder}") from error
+        for child in children:
+            if child.name.startswith(".") or typed not in child.name.casefold():
+                continue
+            try:
+                is_folder = child.is_dir()
+                if not is_folder and (child.suffix.lower() not in FILE_TYPES or not child.is_file()):
+                    continue
+                if not readable(child, folder=is_folder):
+                    continue
+            except OSError:
+                continue
+            entries.append({"name": child.name, "path": child.as_posix(), "folder": is_folder})
+        entries.sort(key=lambda e: (not e["folder"], not e["name"].casefold().startswith(typed)))
+        parent = folder.parent.as_posix() if folder.parent != folder else None
+        return {
+            "folder": folder.as_posix(),
+            "display": _display(folder),
+            "parent": parent,
+            "entries": entries[:MAX_LISTED],
+        }
 
     def link_path(self, note: str, target: str) -> dict:
         """A relative Markdown link from a note to another file, inside or outside the vault."""

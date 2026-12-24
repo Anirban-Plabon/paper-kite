@@ -1,7 +1,7 @@
 import {insert} from './format.js'
 import {isNote} from './file-types.js'
 import {noteLink} from './markdown.js'
-import {$, hideTip, parentOf, showError, titleOf} from './ui.js'
+import {$, div, hideTip, parentOf, showError, titleOf} from './ui.js'
 
 // A private in-memory drag identifies this vault. Never turn arbitrary text or
 // files dropped by another application into a filesystem operation.
@@ -33,7 +33,15 @@ export function noteDragging(ui) {
     if (!row || ws.busy) return
     const path = row.dataset.path
     hideTip()
-    drag = {path,row,epoch:ws.epoch}
+    // Dragging a selected file takes the whole selection along.
+    const paths = ws.picked.has(path) ? [...ws.picked] : [path]
+    drag = {path,paths,row,epoch:ws.epoch,what:paths.length > 1 ? paths.length+' files' : titleOf(path)}
+    if (paths.length > 1) {
+      const badge = div('drag-badge',drag.what)
+      document.body.append(badge)
+      event.dataTransfer.setDragImage(badge,-12,-8)
+      setTimeout(() => badge.remove())
+    }
     event.dataTransfer.effectAllowed = 'all'
     event.dataTransfer.setData('application/x-paperkite-note',path)
     row.classList.add('drag-source')
@@ -45,7 +53,7 @@ export function noteDragging(ui) {
   },true)
 
   function destination(event) {
-    const {path} = drag
+    const {path,paths,what} = drag
     const node = event.target.closest('.pane,.tab-group')
     if (node) {
       const pane = node.matches('.pane') ? ws.panes.find(p => p.node === node)
@@ -53,22 +61,22 @@ export function noteDragging(ui) {
       if (!pane) return
       const view = isNote(pane.active?.path) && pane.active.view
       if (view && event.altKey && node === pane.node) {
-        return {node,hint:'Insert link to ' + titleOf(path), action:() => {
+        return {node,hint:(paths.length > 1 ? 'Insert links to ' : 'Insert link to ') + what, action:() => {
           ws.activate(pane)
           const pos = view.posAtCoords({x:event.clientX,y:event.clientY}) ?? view.state.selection.main.head
-          const link = noteLink(pane.active.path,path)
+          const link = paths.map(path => noteLink(pane.active.path,path)).join(', ')
           insert(view,pos,pos,link,pos+link.length)
         }}
       }
-      return {node,hint:'Open ' + titleOf(path) + (view && node === pane.node ? '  ·  Alt to link' : ''),
-        action:() => ws.open(path,{target:pane})}
+      return {node,hint:'Open ' + what + (view && node === pane.node ? '  ·  Alt to link' : ''),
+        action:() => paths.length > 1 ? ws.openAll(paths,pane) : ws.open(path,{target:pane})}
     }
     const folder = event.target.closest('.tree-row.folder')
     const root = event.target.closest('[data-vault-root]')
     if (!folder && !root && event.target !== $('#navigation')) return
     const parent = folder?.dataset.path || ''
-    if (parentOf(path) === parent) return
-    return {node:folder || root || $('.vault-choice'),parent,action:() => ws.move(path,parent).catch(showError)}
+    if (paths.every(path => parentOf(path) === parent)) return
+    return {node:folder || root || $('.vault-choice'),parent,action:() => ws.move(paths,parent).catch(showError)}
   }
 
   function accept(event) {

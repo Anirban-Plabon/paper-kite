@@ -3,9 +3,21 @@
   height: 100%; outline: none; color: var(--body); font: var(--note-size)/var(--leading) var(--note-font);
   letter-spacing: -.012em; --gutter: max(20px,7%);
 }
+/* A zoomed note is laid out in the room it has at that scale, then scaled to fill its pane.
+   The find card and the scroll bar keep their own size. */
+.note-surface .cm-editor[data-zoom]:not(.page-mode) {
+  transform: scale(var(--note-zoom)); transform-origin: top left;
+  width: calc(100% / var(--note-zoom)); height: calc(100% / var(--note-zoom));
+}
+#panes [data-zoom] > .cm-panels.cm-panels-top {
+  transform: scale(calc(1 / var(--note-zoom))); transform-origin: top left; width: calc(100% * var(--note-zoom));
+}
+#panes [data-zoom] > .cm-scroller::-webkit-scrollbar:vertical { width: calc(12px / var(--note-zoom)) }
+#panes [data-zoom] > .cm-scroller::-webkit-scrollbar:horizontal { height: calc(10px / var(--note-zoom)) }
 .note-surface .cm-scroller {
   font: inherit; line-height: inherit; letter-spacing: inherit; overflow: auto;
   align-items: flex-start; scroll-padding: 26px 0 48px;
+  outline: none; /* a click beside the text focuses this box */
 }
 .note-surface .cm-content {
   user-select: text; flex: none; width: calc(100% - var(--gutter) * 2); max-width: var(--measure);
@@ -34,8 +46,19 @@
 .md-completed .md-strong { color: inherit }
 .md-link { color: var(--accent-ink); text-decoration: underline; text-underline-offset: .17em; text-decoration-color: var(--accent-line); cursor: pointer }
 .md-link:hover { background: var(--accent-faint) }
+/* A link to a note reads as a named item, with an icon in place of the long underline. */
+.md-link-note,.md-link-outside { font-weight: 540; text-decoration-thickness: 1px; text-underline-offset: .22em }
+.md-link-missing { color: var(--amber); text-decoration: underline dashed 1px; text-decoration-color: var(--amber) }
+.md-link-missing:hover { background: var(--amber-bg) }
+.link-icon { cursor: pointer; color: var(--accent-ink); margin-right: .22em; user-select: none }
+.link-icon-missing { color: var(--amber) }
+.link-icon .icon { display: inline-block; width: .92em; height: .92em; vertical-align: -.1em }
 .md-syntax { color: var(--faint); font-weight: 430 }
-.md-highlight { background: var(--butter-bg); border-radius: 3px; padding: .03em .1em }
+.md-highlight { background: var(--mark-yellow); border-radius: 3px; padding: .03em .1em }
+.md-highlight-green { background: var(--mark-green) }
+.md-highlight-blue { background: var(--mark-blue) }
+.md-highlight-pink { background: var(--mark-pink) }
+.md-highlight-purple { background: var(--mark-purple) }
 .md-inline-code {
   background: var(--hover); color: var(--pink); font-family: var(--code-font,var(--mono)); padding: .1em .35em;
   font-size: .89em; border-radius: 4px; box-decoration-break: clone;
@@ -231,6 +254,9 @@
   color: var(--body); letter-spacing: -.007em; user-select: none; white-space: normal;
   margin: 0 -20px; padding-bottom: 19px; outline: none;
 }
+/* A half-pixel line needs a dense screen. Elsewhere a lighter pixel looks as thin. */
+.md-table { --grid-line: var(--stroke) }
+@media (max-resolution: 1.4dppx) { .md-table { --grid-line: var(--hairline) } }
 .grid-scroll { overflow-x: auto; overflow-y: hidden; width: 100% }
 .grid-surface { position: relative; margin: 0 20px; padding: 19px 0 1px; width: calc(100% - 40px) }
 .md-table .grid {
@@ -240,14 +266,14 @@
 .grid th, .grid td {
   padding: 6px 12px; position: relative; vertical-align: middle;
   color: var(--body); background: var(--base);
-  border-right: 1px solid var(--line); border-bottom: 1px solid var(--line);
+  border-right: .5px solid var(--grid-line); border-bottom: .5px solid var(--grid-line);
 }
-.grid th { background: var(--surface); border-top: 1px solid var(--line); font-weight: 590; color: var(--ink) }
-.grid td:first-child, .grid th:first-child { border-left: 1px solid var(--line) }
-.grid th:first-child { border-top-left-radius: 10px }
-.grid th:last-child { border-top-right-radius: 10px }
-.grid tr:last-child td:first-child { border-bottom-left-radius: 10px }
-.grid tr:last-child td:last-child { border-bottom-right-radius: 10px }
+.grid th { background: var(--surface); border-top: .5px solid var(--grid-line); font-weight: 590; color: var(--ink) }
+.grid td:first-child, .grid th:first-child { border-left: .5px solid var(--grid-line) }
+.grid th:first-child { border-top-left-radius: 4px }
+.grid th:last-child { border-top-right-radius: 4px }
+.grid tr:last-child td:first-child { border-bottom-left-radius: 4px }
+.grid tr:last-child td:last-child { border-bottom-right-radius: 4px }
 .grid-input {
   cursor: text; overflow: hidden; display: block; width: 100%; height: 22px; border: none;
   user-select: text; line-height: 22px; overflow-wrap: anywhere; resize: none; white-space: pre-wrap;
@@ -259,14 +285,20 @@
 .grid-input:focus + .cell-preview { display: none }
 .md-table:focus-within .selected { background: var(--accent-faint) }
 .md-table.multi:focus-within .selected { background: var(--accent-soft); border-color: var(--accent-line) }
-.grid td:focus-within, .grid th:focus-within { box-shadow: inset 0 0 0 1.5px var(--accent) }
+.grid td:focus-within, .grid th:focus-within { box-shadow: inset 0 0 0 1px var(--accent) }
 .grid-grip,.add-col,.add-row,.grid-actions {
   opacity: 0; pointer-events: none; position: absolute;
   transition: opacity .1s; color: var(--muted);
 }
+/* Only the grips of the cell under the pointer show. */
 .grid-grip { border-radius: 4px; cursor: grab; z-index: 2 }
 .grid-grip.col-grip { width: 33px; height: 15px; top: -18px; left: calc(50% - 16px) }
 .grid-grip.row-grip { height: 28px; width: 15px; left: -18px; top: calc(50% - 14px) }
+.grid-grip.at,body.keyboard .grid-grip:focus { opacity: 1; pointer-events: auto }
+/* The grip of a moving row or column follows the pointer. Nothing else shows meanwhile. */
+.md-table .grid-grip.moving,.md-table .grid-grip.moving:hover { opacity: 1; z-index: 3; color: var(--on-accent); background: var(--accent); transition: none }
+.md-table.moving > .add-col,.md-table.moving > .add-row,
+.md-table.moving .col-resize,.md-table.moving .row-resize { opacity: 0 !important; transition: none }
 .add-col, .add-row { background: var(--surface); border-radius: 4px }
 /* A narrow table sits left, centered or right per Settings (--place-shift is
    0, .5 or 1). The plus buttons follow its edges. */
@@ -295,7 +327,6 @@
 #workspace.under-590 #toolbar[data-side=top] .grid-actions .icon-button { width: 25px; margin: 0 }
 #workspace.under-475 #toolbar[data-side=top].editing-table > .tool,
 #workspace.under-475 #toolbar[data-side=top].editing-table > .separator { display: none }
-.md-table:hover .grid-grip,.md-table:focus-within .grid-grip,
 .md-table:hover .add-col,.md-table:focus-within .add-col,
 .md-table:hover .add-row,.md-table:focus-within .add-row,
 .md-table:focus-within .grid-actions,.grid-actions:hover {
@@ -304,7 +335,12 @@
 .col-resize,.row-resize { position: absolute; z-index: 1; border-radius: 3px }
 .col-resize { width: 5px; right: -3px; top: 0; bottom: 4px; cursor: col-resize }
 .row-resize { height: 5px; bottom: -3px; left: 0; right: 3px; cursor: row-resize }
-.col-resize:hover,.row-resize:hover,.row-resize:active,.col-resize:active { background: var(--accent-line) }
+.col-resize:hover,.col-resize:active { background: var(--accent-line) }
+/* The whole edge of a row can be dragged. Only a small handle in its middle shows. */
+.row-resize::after {
+  content: ''; position: absolute; left: calc(50% - 12px); top: 1px; width: 24px; height: 3px; border-radius: 2px;
+}
+.row-resize:hover::after,.row-resize:active::after { background: var(--accent-line) }
 
 /* Block renderers */
 .preview-block { display: block; position: relative; font: inherit; width: 100%; white-space: normal }
@@ -327,12 +363,12 @@
   border-radius: 8px; font: 13px/1.65 var(--ui); padding: 14px;
 }
 .preview-error span { flex: 1; margin: 0 12px; min-width: 0; overflow-wrap: break-word }
-.edit-block,.image-reset,.image-handle,.image-size {
+.edit-block,.image-size {
   position: absolute; border: 1px solid var(--line); border-radius: 6px; opacity: 0;
   background: var(--raised); box-shadow: var(--control-shadow); color: var(--soft);
   transition: opacity .14s;
 }
-.edit-block,.image-reset { top: 8px; right: 8px }
+.edit-block { top: 8px; right: 8px }
 .picture {
   position: relative; display: block; width: fit-content; max-width: 100%; user-select: none;
   margin-left: var(--place-left,0px); margin-right: var(--place-right,0px);
@@ -350,13 +386,6 @@
 .preview-block.md-mermaid:not(.editing) {
   width: fit-content; max-width: 100%; margin-left: var(--place-left,auto); margin-right: var(--place-right,auto);
 }
-.preview-block > .image-handle,.preview-block > .image-size { display: none }
-.preview-block.md-mermaid:not(.editing):hover > .image-handle,
-.preview-block.md-mermaid:not(.editing).resizing > .image-handle,
-.preview-block.md-mermaid:not(.editing).resizing > .image-size { display: block; opacity: 1 }
-.preview-block > .image-reset { right: 72px }
-.preview-block.md-mermaid:not(.editing):hover > .image-reset { opacity: 1 }
-.preview-block.editing > .image-reset { display: none }
 
 /* Up to three pictures or diagrams sit side by side, packed together and
    placed like the text. They shrink together when the row runs out of room. */
@@ -378,34 +407,53 @@
 .media-cell .picture { margin: 0; cursor: pointer }
 .media-cell .preview-block.md-mermaid:not(.editing) { margin: 0 }
 .media-cell .preview-content { padding: 10px }
-.media-tools {
-  position: absolute; top: 6px; right: 6px; display: flex; gap: 1px; padding: 2px; z-index: 2;
-  border: 1px solid var(--line); border-radius: 7px; background: var(--raised); box-shadow: var(--control-shadow);
-  opacity: 0; pointer-events: none; transition: opacity .14s;
-}
-.media-tools .icon-button { width: 23px; height: 23px; color: var(--soft) }
-.no-flex-gap .media-tools > * + * { margin-left: 1px }
-.media-cell:hover .media-tools,.media-cell:focus-within .media-tools { opacity: 1; pointer-events: auto }
-.media-cell.editing .media-tools,.media-cell .preview-block .edit-block { display: none }
-.media-cell .image-reset { top: 6px; right: auto; left: 6px }
 
-/* A square plus just outside the right edge adds a picture or diagram beside.
-   It leaves the layout when hidden, so it never makes the note scroll sideways. */
-.add-beside {
-  position: absolute; top: 50%; left: calc(100% + 8px); width: 26px; height: 26px; margin-top: -13px; z-index: 3;
-  border: 1px solid var(--line); border-radius: 7px; background: var(--raised);
-  box-shadow: var(--control-shadow); color: var(--soft); display: none;
+/* The buttons of a picture or diagram stand outside it, on one right edge 30px beyond its own:
+   a group above the item, add at its middle and resize at its bottom. The group and add stick
+   to the visible part of a tall item. Hidden buttons stay within the item, so that they
+   never widen the note. */
+.media-rail,.media-reach,.image-handle { position: absolute; z-index: 3; right: 0; transition: opacity .1s,right 0s .1s }
+.media-rail {
+  pointer-events: none; top: calc(-30px - var(--rise,0px)); bottom: min(60px,calc(50% + 14px));
 }
-.picture:hover > .add-beside,.preview-block:not(.editing):hover > .add-beside,
-.media-row-block:hover .add-beside,.add-beside:focus,
-.add-beside[aria-expanded=true] { display: inline-flex; opacity: 1 }
-/* Bridge the gap so moving the pointer to the button keeps it shown. */
-.add-beside::before { content: ''; position: absolute; right: 100%; top: -8px; bottom: -8px; width: 10px }
-.media-row.wrapping .add-beside,.preview-block.editing > .add-beside,.picture.resizing > .add-beside { display: none }
+.media-middle {
+  display: flex; flex-direction: column; justify-content: center;
+  top: min(30px,calc(50% - 14px)); bottom: min(30px,calc(50% - 14px));
+}
+/* Below the buttons, which it must not cover. */
+.media-reach { z-index: 2; width: calc(30px - var(--inset,0px)); top: -2px; bottom: min(0px,calc(50% - 42px)); pointer-events: none; cursor: default }
+.media-tools,.media-rail > .add-beside,.image-handle {
+  border: 1px solid var(--line); border-radius: 7px; background: var(--raised); box-shadow: var(--control-shadow);
+  opacity: 0; pointer-events: none;
+}
+.media-tools,.media-rail > .add-beside { position: sticky; transition: opacity .1s }
+.media-tools { top: 4px; display: flex; padding: 1px }
+.media-tools::after {
+  content: ''; position: absolute; right: -1px; top: 100%; height: calc(3px + var(--rise,0px)); width: min(calc(100% + 2px),var(--reach,100%));
+}
+.media-part { display: flex }
+.media-part:empty { display: none }
+.media-part + .media-part { margin-left: 2px; padding-left: 2px; border-left: 1px solid var(--line) }
+.media-tools .icon-button {
+  position: static; flex: none; width: 24px; height: 24px; color: var(--soft); opacity: 1;
+  border: 0; border-radius: 5px; box-shadow: none; background: none;
+}
+.media-tools .icon-button:disabled { opacity: .38 }
+.media-rail > .add-beside,.image-handle { flex: none; width: 28px; height: 28px; color: var(--soft) }
+.media-rail > .add-beside { top: 40px; bottom: 40px }
+.image-handle { bottom: min(0px,calc(50% - 42px)); cursor: nwse-resize }
+.media-tools .icon-button:hover:not(:disabled),.media-rail > .add-beside:hover,.image-handle:hover { background: var(--hover) }
+:hover > .media-rail > *,:focus-within > .media-rail > *,.menu-open > .media-rail > *,:hover > .media-reach,
+:hover > .image-handle,:focus-within > .image-handle,.menu-open > .image-handle,.resizing > .image-handle { opacity: 1; pointer-events: auto }
+:hover > .media-rail,:focus-within > .media-rail,.menu-open > .media-rail,.resizing > .media-rail,:hover > .media-reach,
+:hover > .image-handle,:focus-within > .image-handle,.menu-open > .image-handle,.resizing > .image-handle {
+  right: calc(var(--inset,0px) - 30px); transition: opacity .1s;
+}
+:hover > .media-rail { z-index: 4 }
+.editing > .media-rail,.editing > .media-reach,.editing > .image-handle { display: none }
 .picture img { display: block; width: 100%; max-width: 100%; height: auto; border-radius: 8px }
-.image-handle { right: 5px; bottom: 5px; cursor: nwse-resize; width: 24px; height: 24px }
 .image-size { top: 7px; left: 7px; padding: 2px 7px; font: 12px var(--ui) }
-.picture:hover button,.picture.resizing .image-size,.picture.resizing .image-handle,
+.resizing > .image-size,
 .preview-block:hover .edit-block,.preview-block:focus-within button { opacity: 1 }
 .katex { white-space: normal }
 

@@ -1,6 +1,6 @@
 import {GFM, parser} from '@lezer/markdown'
 import {tagTint} from './theme.js'
-import {noteLookup,relativeNote,relativeURL,rebaseLink,scanDocument} from './markdown.js'
+import {noteLookup,relativeNote,relativeURL,rebaseLink,linkTarget,scanDocument} from './markdown.js'
 
 const inline = parser.configure(GFM)
 const inlineNames = {
@@ -38,13 +38,13 @@ export function renderInline(block, text, editing, mark, replace, wiki) {
         skipped.push([a,b])
         const href = text.slice(url.from-from,url.to-from).replace(/^<|>$/g, '')
         mark(a+1,end.from,'link',{'data-link':href,'data-tip':href})
-        if (!active) { replace(a,a+1); replace(end.from,b) }
+        if (!active) { replace(a,a+1,null,href); replace(end.from,b) }
         else { mark(a,a+1,'syntax'); mark(end.from,b,'syntax') }
       }
     }
   }
   parseNodes(block.inline)
-  for (const part of source.matchAll(/(?<![\\!])\[\[([^\]\n]+)\]\]|(?<![\\$])\$([^\s$](?:[^$]*?[^\s$])?)\$(?!\$)|==([^=]+)==/g)) {
+  for (const part of source.matchAll(/(?<![\\!])\[\[([^\]\n]+)\]\]|(?<![\\$])\$([^\s$](?:[^$]*?[^\s$])?)\$(?!\$)|==((?:[^=\n]|=(?!=))+)==(?:<!-- (green|blue|pink|purple) -->)?/g)) {
     const a = from+contentStart+part.index, b = a+part[0].length
     if (skipped.some(([x,y]) => a<y && b>x)) continue
     if (part[1]) {
@@ -52,27 +52,33 @@ export function renderInline(block, text, editing, mark, replace, wiki) {
       wiki?.(a+2,href,alias)
       const start = alias ? b-2-alias.length : a+2
       mark(start,b-2,'link',{'data-link':href,'data-tip':href})
-      if (!editing(a+1,b-1)) {replace(a,start); replace(b-2,b)}
+      if (!editing(a+1,b-1)) {replace(a,start,null,href); replace(b-2,b)}
     } else if (part[2]) {
       if (!editing(a+1,b-1)) replace(a,b,part[2])
-    } else {
-      mark(a+2,b-2,'highlight')
-      if (!editing(a+1,b-1)) {replace(a,a+2); replace(b-2,b)}
+    } else if (part[3].trim()) {
+      const close = a+2+part[3].length
+      mark(a+2,close,'highlight'+(part[4] ? ' md-highlight-'+part[4] : ''))
+      if (!editing(a+1,b-1)) {replace(a,a+2); replace(close,b)}
+      else mark(close+2,b,'syntax')
     }
   }
 }
 
 // Reuse the editor's inline parser so code samples, external URLs and images
 // never become backlinks. One source line yields one jump target per note.
-export function backlinksByNote(candidates,files) {
+export function backlinksByNote(candidates,files,root='') {
   const index = new Map(), lookup = noteLookup(files)
   for (const [path,lines] of Object.entries(candidates)) {
     for (const [line,text] of lines) {
       const targets = new Map(), hidden = []
       const mark = (from,to,kind,attributes) => {
         if (kind !== 'link') return
-        const target = relativeNote(path,attributes['data-link'],lookup)
-        if (target && target !== path && !targets.has(target)) targets.set(target,{from,to})
+        const {kind:type,path:target} = linkTarget(path,attributes['data-link'],lookup,root)
+        if (type !== 'note' && type !== 'outside') return
+        // A link to an outside note may leave out the extension, and its folder is not listed here.
+        const names = type === 'note' || /\.(md|markdown|mdown)$/i.test(target) ? [target]
+          : [target,target+'.md',target+'.markdown',target+'.mdown']
+        for (const name of names) if (!targets.has(name)) targets.set(name,{from,to})
       }
       const source = text.replace(/<!--.*?-->/g,'')
       renderInline({from:0,contentStart:0,tagRanges:[]},source,() => false,mark,
@@ -101,13 +107,13 @@ export function backlinksByNote(candidates,files) {
   return index
 }
 
-export function rebasedLinks(text,oldPath,newPath,files,{merge=false}={}) {
+export function rebasedLinks(text,oldPath,newPath,files,{merge=false,moved=null}={}) {
   if (!text.includes('](') && !(merge && text.includes('[['))) return []
   const changes = [], lookup = noteLookup(files)
   const model = scanDocument(text)
   for (const {from,to,image} of fileLinks(model)) {
     const raw = text.slice(from,to)
-    const insert = rebaseLink(raw,image,oldPath,newPath,lookup,merge)
+    const insert = rebaseLink(raw,image,oldPath,newPath,lookup,merge,moved)
     if (raw !== insert) changes.push({from,to,insert})
   }
   // Merging keeps the source file. Preserve relative wiki links and aliases

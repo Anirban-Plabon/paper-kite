@@ -3,6 +3,7 @@ import {Decoration,EditorView,ViewPlugin,WidgetType} from '@codemirror/view'
 import {renderDocument} from './document.js'
 import {pageGeometry,paginate,sheetHeights} from './paper-model.js'
 import {context,refreshPreview} from './live.js'
+import {showPage} from './zoom.js'
 import {div,el,showError} from './ui.js'
 
 const px = n => n+'px'
@@ -273,13 +274,18 @@ class PageView {
     this.view = view
     this.cache = new Map()
     this.version = 0
-    this.prefs = view.state.facet(context).prefs
+    const {prefs,refit} = view.state.facet(context)
+    this.prefs = prefs
+    this.refit = refit
     this.stack = div('paper-stack')
     this.stack.setAttribute('aria-hidden','true')
     view.scrollDOM.prepend(this.stack)
     this.resize = new ResizeObserver(() => {
       cancelAnimationFrame(this.resizeFrame)
-      this.resizeFrame = requestAnimationFrame(() => this.fit())
+      this.resizeFrame = requestAnimationFrame(() => {
+        this.fit()
+        this.refit(view)
+      })
     })
     if (view.dom.parentElement) this.resize.observe(view.dom.parentElement)
     this.fit()
@@ -298,6 +304,8 @@ class PageView {
     const scale = typeof zoom === 'number' ? zoom :
       Math.max(.2,Math.min(1,width,zoom === 'sheet' ? height : 1))
     dom.style.setProperty('--page-scale',String(scale))
+    // The zoom that shows one whole sheet, up to the largest one there is.
+    this.whole = Math.min(300,Math.floor(100*Math.min(width,height)/scale))
     this.view.requestMeasure()
   }
 
@@ -353,6 +361,7 @@ class PageView {
       if (!this.view.dom.isConnected) return
       this.resize.observe(this.view.dom.parentElement)
       this.fit()
+      this.refit(this.view)
       try {
         const {breaks,pages,splits} = await layoutDocument(this.view.state,this.prefs,this.cache)
         if (version !== this.version || !this.view.dom.isConnected) return
@@ -409,7 +418,24 @@ class PageView {
     for (const table of this.view.contentDOM.querySelectorAll('.md-table')) table.grid?.setPageGaps([])
     for (const key of ['--page-scale','--paper-total']) this.view.dom.style.removeProperty(key)
     delete this.view.dom.dataset.pages
+    requestAnimationFrame(() => this.refit(this.view))
   }
 }
 
-export const pageMode = [gaps, ViewPlugin.fromClass(PageView),EditorView.editorAttributes.of({class:'page-mode'})]
+const sheets = ViewPlugin.fromClass(PageView)
+
+export function pageFit(view) { return view.plugin(sheets)?.whole }
+
+// Resize the page that is in the pane, then bring its top into view.
+export function fitPage(view,resize) {
+  const {stack,prefs} = view.plugin(sheets)
+  const box = view.scrollDOM.getBoundingClientRect()
+  const tops = Array.from(stack.children,sheet => sheet.getBoundingClientRect())
+  // A pane that just grew can show more than the sheet it was fitted to, so look no further.
+  const middle = box.top+Math.min(box.height,tops[0]?.height || 0)/2
+  const page = Math.max(0,tops.filter(sheet => sheet.top <= middle).length-1)
+  resize()
+  showPage(view,() => stack.children[page],pageGeometry(prefs).gap)
+}
+
+export const pageMode = [gaps, sheets,EditorView.editorAttributes.of({class:'page-mode'})]

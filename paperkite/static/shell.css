@@ -46,6 +46,11 @@
   --pink: #b4427e;
   --pink-bg: #fbeaf4;
   --lilac-bg: #e9e0fd;
+  --mark-yellow: #ffe99c;
+  --mark-green: #bff0d2;
+  --mark-blue: #c4e4fd;
+  --mark-pink: #fccbe3;
+  --mark-purple: #dccffc;
   --sky-bg: #dff3fe;
   --peach-bg: #fed6cd;
   --mint-bg: #ccf6de;
@@ -64,6 +69,7 @@
   --top: 56px;
   --frame: 12px;
   --bar: 52px;
+  --bar-radius: 9px;
   --left-size: 258px;
   --right-size: 254px;
 }
@@ -84,6 +90,11 @@
   --pink: #f5a4cc;
   --pink-bg: #432b3b;
   --lilac-bg: #39324d;
+  --mark-yellow: #5c4a1e;
+  --mark-green: #1f5140;
+  --mark-blue: #234a68;
+  --mark-pink: #64304b;
+  --mark-purple: #49397a;
   --sky-bg: #243b4a;
   --peach-bg: #482c30;
   --mint-bg: #203e36;
@@ -299,17 +310,18 @@ body.dragging * { cursor: inherit !important; user-select: none !important }
 .split-button .sidebar-action { position: relative; width: 32px; height: 100%; padding: 0; color: var(--accent-ink); border-radius: 5px }
 .split-button .sidebar-action .icon { margin: 0 }
 .split-button .sidebar-action:hover:not(:disabled) { color: var(--accent-ink); background: var(--accent-faint) }
-.split-button .sidebar-action + .sidebar-action::before, .settings-tab .icon-button::before {
+.split-button .sidebar-action + .sidebar-action::before, .settings-tab .icon-button::before,
+.zoom-group button:not([hidden]) + button::before {
   content: ''; position: absolute; left: 0; top: calc(50% - 8px); height: 16px; width: 1px;
   background: currentColor; opacity: .4;
 }
 .split-button .sidebar-action.active,.split-button .sidebar-action.active:hover:not(:disabled) {
   background: var(--raised); color: var(--accent-ink); box-shadow: var(--control-shadow);
 }
-.split-button .active::before,.split-button .active + .sidebar-action::before { display: none }
 /* On the dark wash a 40% divider all but vanishes, so it is drawn stronger there. */
 :root[data-theme=dark] .split-button .sidebar-action + .sidebar-action::before,
-:root[data-theme=dark] .settings-tab .icon-button::before { opacity: .75 }
+:root[data-theme=dark] .settings-tab .icon-button::before,
+:root[data-theme=dark] .zoom-group button:not([hidden]) + button::before { opacity: .75 }
 #navigation {
   min-height: 0; flex: 1; padding: 14px 16px 19px; overflow: hidden auto; margin-bottom: 4px;
   scroll-padding: 12px 0 17px;
@@ -414,11 +426,20 @@ body.dragging * { cursor: inherit !important; user-select: none !important }
 #topbar {
   min-width: 0; flex: 1; background: var(--base);
   height: var(--bar); padding: var(--tab-space);
-  border: 1px solid var(--line); border-radius: 9px;
+  border: 1px solid var(--line); border-radius: var(--bar-radius);
 }
 .right-rail #header-row { margin-right: 0 }
 .right-rail #right-toggle { flex: 0 0 var(--right-size); margin-left: 0; justify-content: center }
-.right-rail #topbar { border-bottom-right-radius: 0 }
+/* The bar lies on top of the editor area, which runs up behind the bar's rounded corners. */
+#topbar { position: relative; z-index: 1 }
+#main { --behind-bar: calc(var(--bar-radius) + 1px); margin-top: calc(-1 * var(--behind-bar)); padding-top: var(--behind-bar) }
+#panes.meets-bar::before,.right-rail #toolbar[data-side=left] ~ #panes::after,.right-rail #toolbar[hidden] ~ #panes::after {
+  content: ''; position: absolute; bottom: 100%; height: var(--behind-bar); width: var(--behind-bar);
+  background: var(--base); pointer-events: none;
+}
+#panes.meets-bar::before { left: var(--frame); border-left: 1px solid var(--gutter-line) }
+.right-rail #toolbar[data-side=left] ~ #panes::after,.right-rail #toolbar[hidden] ~ #panes::after { right: 0 }
+#panes.first-paged::before,.right-rail #toolbar ~ #panes.last-paged::after { background: var(--surface) }
 .right-rail #main { border-right: 1px solid var(--line) }
 #navigation-actions, #workspace-actions { gap: var(--tab-space) }
 #navigation-actions:not(:empty) { margin-right: var(--tab-space) }
@@ -432,20 +453,29 @@ body.dragging * { cursor: inherit !important; user-select: none !important }
 .tab-group + .tab-group { border-left: 1px solid var(--line); padding-left: 6px }
 .split .tab-group:first-child { flex: 0 0 var(--tab-split); padding-right: 5px }
 .split .tab-group + .tab-group { flex: 1 }
-.tab-strip { display: flex; align-items: stretch; flex: 0 1 auto; height: 30px; min-width: 0; overflow-x: auto; overflow-y: hidden }
+.tab-strip { display: flex; align-items: stretch; flex: 0 1 auto; height: 30px; min-width: 0; overflow-x: auto; overflow-y: hidden; --tab-gap: var(--tab-space) }
+.tab-strip.crowded { --tab-gap: 7px; scroll-snap-type: x mandatory }
+.crowded .tab { scroll-snap-align: start }
 .tab-strip::-webkit-scrollbar { display: none }
 .tab {
-  display: flex; position: relative; min-width: min(110px,100%); max-width: min(238px,100%); height: 100%;
+  /* Percentages here would be ignored when the strip is measured, which made it too narrow for its tabs. */
+  display: flex; position: relative; min-width: 110px; max-width: 238px; height: 100%;
   align-items: center; padding: 0 6px 0 12px;
   border-radius: 7px;
-  font-size: 12.6px; font-weight: 450; flex: 0 1 auto; color: var(--soft);
+  font-size: 12.6px; font-weight: 450; flex: none; color: var(--soft);
 }
-.tab + .tab { margin-left: var(--tab-space) }
+.tab + .tab { margin-left: var(--tab-gap) }
+/* A line between two tabs that have no fill of their own. */
+.tab + .tab::before {
+  content: ''; position: absolute; top: 7px; bottom: 7px; width: 1px; background: var(--stroke);
+  left: calc((var(--tab-gap) + 1px) / -2); pointer-events: none;
+}
+.tab.selected::before,.tab.selected + .tab::before,.tab:hover::before,.tab:hover + .tab::before { opacity: 0 }
 .tab.moving { opacity: .6 }
 #topbar .tab.drop-before { box-shadow: inset 2px 0 var(--accent) }
 #topbar .tab.drop-after { box-shadow: inset -2px 0 var(--accent) }
 #topbar .tab:hover { background: var(--hover) }
-.tab.selected { flex-shrink: 0; color: var(--ink) }
+.tab.selected { color: var(--ink) }
 /* In a split, only the active pane's tab carries the accent. */
 #topbar .tab-group:not(.active) .tab.selected { background: var(--hover); color: var(--soft) }
 .tab.selected .tab-open .icon { color: var(--accent-ink) }
@@ -454,9 +484,35 @@ body.dragging * { cursor: inherit !important; user-select: none !important }
 button.tab-open:hover:not(:disabled) { background: transparent }
 .tab-close { width: 21px; height: 21px; margin-left: 9px; color: var(--muted); opacity: 0 }
 .tab.selected .tab-close,.tab:hover .tab-close,.tab:focus-within .tab-close,.tab.dirty .tab-close { opacity: 1 }
-.under-770 .tab:not(.selected):not(:hover):not(:focus-within):not(.dirty) .tab-close { width: 0; margin-left: 0 }
 .tab.dirty:not(:hover) .tab-close::before { content:''; height: 6px; width: 6px; border-radius: 100%; background: var(--amber) }
 .tab.dirty:not(:hover) .tab-close .icon { display: none }
+.tab.clipped .label {
+  --fade-end: 0px; text-overflow: clip;
+  -webkit-mask-image: linear-gradient(to right,#000 calc(100% - 18px - var(--fade-end)),transparent calc(100% - var(--fade-end)));
+}
+/* Crowded tabs give their whole width to the name. The close button covers its end when needed. */
+.crowded .tab { min-width: 0 }
+.crowded .tab:not(.selected) { padding: 0 9px }
+.crowded .tab:not(.selected) .tab-close { position: absolute; top: calc(50% - 10.5px); right: 4px; margin: 0 }
+.crowded .tab:not(.selected):not(:hover):not(:focus-within):not(.dirty) .tab-close { visibility: hidden }
+.crowded .tab.clipped:not(.selected):hover .label,.crowded .tab.clipped.dirty:not(.selected) .label { --fade-end: 18px }
+/* The smallest tab is its icon. Pointing at it swaps the icon for a close button at once.
+   A click made right on arrival still opens the note; see the button's action. */
+.crowded .tab.compact { padding: 0 }
+.compact .tab-open { justify-content: center }
+.compact .tab-open .icon { margin: 0 }
+.compact .label,.compact .lock-mark { display: none }
+.crowded .tab.compact .tab-close {
+  right: calc(50% - 10.5px); visibility: hidden; opacity: 0; transition: none;
+}
+.crowded .tab.compact:hover .tab-close { visibility: visible; opacity: 1 }
+.compact:hover .tab-open .icon { opacity: 0 }
+body.keyboard .crowded .tab.compact:focus-within .tab-close { visibility: visible; opacity: 1 }
+body.keyboard .compact:focus-within .tab-open .icon { opacity: 0 }
+.tab.compact.dirty::after {
+  content: ''; position: absolute; top: 3px; right: 3px; width: 6px; height: 6px; border-radius: 50%; background: var(--amber);
+}
+.all-tabs { width: 24px; margin-left: 4px; flex: none }
 .tab-strip:not(:empty) + .new-tab { margin-left: var(--tab-space) }
 
 /* Color has three levels. Utility controls are neutral glyphs with no fill or ring until
@@ -478,7 +534,16 @@ body.keyboard #toolbar .tool.insert:focus {
 /* Level 2: the icon color matches what the tool produces. */
 #toolbar .tool { color: var(--icon) }
 #toolbar [data-action=link] { color: var(--blue) }
-#toolbar [data-action=highlight] { color: var(--amber) }
+#toolbar [data-action=highlight] { color: var(--amber); position: relative }
+/* The strip under the pen is the color a click applies. */
+#toolbar [data-action=highlight]::after {
+  content: ''; position: absolute; left: 7px; right: 7px; bottom: 3px; height: 3px; border-radius: 2px;
+  background: var(--mark-yellow); box-shadow: 0 0 0 .5px var(--stroke);
+}
+#toolbar [data-action=highlight][data-color=green]::after { background: var(--mark-green) }
+#toolbar [data-action=highlight][data-color=blue]::after { background: var(--mark-blue) }
+#toolbar [data-action=highlight][data-color=pink]::after { background: var(--mark-pink) }
+#toolbar [data-action=highlight][data-color=purple]::after { background: var(--mark-purple) }
 
 /* Selected tabs and tools that are switched on. */
 #topbar .tab.selected,#toolbar .tool.active,#topbar .icon-button.active,#topbar .icon-button[aria-pressed=true] {
@@ -534,7 +599,7 @@ body.keyboard #toolbar .tool.insert:focus {
 #toolbar[aria-orientation=vertical] .undo-group,
 #toolbar[aria-orientation=vertical] .grid-actions { flex-direction: column; flex-shrink: 0 }
 #toolbar[aria-orientation=vertical] .separator { width: 19px; height: 1px; margin: 4px 0 }
-#toolbar[aria-orientation=vertical] .tool { width: 32px; justify-content: center; padding: 0; margin: 1px 0 }
+#toolbar[aria-orientation=vertical] .tool { width: 32px; justify-content: center; padding: 0; margin: 0 }
 #toolbar[aria-orientation=vertical] .active-block,
 #toolbar[aria-orientation=vertical] .type-name,
 #toolbar[aria-orientation=vertical] .insert-label,
@@ -546,6 +611,9 @@ body.keyboard #toolbar .tool.insert:focus {
 }
 #main.docking #toolbar { visibility: hidden }
 #main.docking #panes { overflow: hidden; pointer-events: none }
+/* The page meets the left drop area directly, without the gray strip it has beside the sidebar. */
+#main.docking .pane.edge-strip { padding-left: 0 }
+#main.docking .pane.edge-strip::before,#main.docking #panes.meets-bar::before { display: none }
 .toolbar-docks { grid-area: 1 / 1 / 3 / 4; position: relative; z-index: 10; pointer-events: none }
 .dock-target {
   position: absolute;
@@ -577,6 +645,12 @@ body.keyboard #toolbar .tool.insert:focus {
 #toolbar .copy-block .icon { margin-right: 3px }
 #panes { background: var(--base); color: var(--ink); grid-area: 2 / 2; min-width: 0; min-height: 0; position: relative; display: flex }
 .pane { width: 100%; position: relative; height: 100%; overflow: hidden }
+/* The gray strip is as wide as the gap beside the tab bar, and its line continues the bar's left border. Panes side by side need it only at the left. */
+.pane.edge-strip:first-child,.stacked .pane.edge-strip { padding-left: calc(var(--frame) + 1px) }
+.pane.edge-strip:first-child::before,.stacked .pane.edge-strip::before {
+  content: ''; position: absolute; top: 0; bottom: 0; left: 0; width: var(--frame);
+  background: var(--gutter-bg); border-right: 1px solid var(--gutter-line);
+}
 .split .pane:first-child { width: var(--split) }
 .split .pane:last-child { flex: 1; min-width: 0; border-left: 1px solid var(--line) }
 .split-rail { left: calc(var(--split) - 3px) }
@@ -592,12 +666,21 @@ body.keyboard #toolbar .tool.insert:focus {
 }
 #status button { padding: 0 8px; height: 24px; border-radius: 6px }
 .crumbs { min-width: 0; max-width: 190px }
+.outside-crumbs { display: flex; align-items: center; max-width: none; padding: 0 8px }
+.outside-crumbs .icon { flex: none }
 .crumbs .icon { margin-right: 6px }
 .crumbs .i-chevron-right { margin-left: 5px }
 .crumbs .truncate:first-of-type { flex-shrink: 1.6 }
 .crumbs .truncate:last-child { color: var(--soft) }
 .caret { min-width: 15ch; margin: 0 10px 0 5px; flex-shrink: 0; white-space: nowrap; font-variant-numeric: tabular-nums }
-.view-mode,.save-indicator { flex-shrink: 0 }
+.view-mode,.save-indicator,.zoom-group { flex-shrink: 0 }
+.zoom-group { display: flex; margin-right: 6px; border-radius: 6px; background: var(--accent-soft) }
+.zoom-group button { position: relative; color: var(--accent-ink); font-weight: 500; font-variant-numeric: tabular-nums }
+.zoom-group button:hover:not(:disabled) { color: var(--accent-ink); background: var(--accent-faint) }
+.zoom-group button:not([hidden]) + button::before { top: calc(50% - 6px); height: 12px }
+.menu.zoom-menu { width: 120px; min-width: 0 }
+.zoom-menu .row-button { height: 30px }
+.zoom-menu .row-button .label { flex: 1; text-align: left }
 .file-mode { display: inline-flex; align-items: center; white-space: nowrap; color: var(--soft); margin: 0 8px }
 .file-mode .icon { margin-right: 5px }
 .under-475 #word-count,.under-385 .file-mode .icon { display: none }
@@ -673,7 +756,7 @@ body.keyboard .inspector-tab[aria-pressed=true]:focus { outline: none; box-shado
 }
 @media(max-width:440px) {
   #workspace-actions .page-tool,#workspace-actions .export-tool,#workspace-actions .top-star { display: none }
-  .tab-open .icon { display: none }
+  .tab:not(.compact) .tab-open .icon { display: none }
   .tab-close { margin-left: 2px }
   .tab { padding: 0 4px 0 7px }
   #workspace.stacked #navigation-actions .history { display: none }
@@ -727,16 +810,14 @@ body.keyboard .inspector-tab[aria-pressed=true]:focus { outline: none; box-shado
 .under-830 #toolbar[data-side=top] .block-type { width: 84px; padding: 0 5px }
 #toolbar[data-side=top] .tool { margin: 0 1px }
 .under-900 #toolbar[data-side=top] .tool { margin: 0 }
-.under-805 #toolbar[data-side=top] .divider-tool,
-.under-770 #toolbar[data-side=top] .callout-tool,
+.under-830 #toolbar[data-side=top] .divider-tool, .under-830 #toolbar[data-side=top] .quote-tool,
+.under-805 #toolbar[data-side=top] .callout-tool,
 .under-770 #toolbar[data-side=top] .highlight-tool { display: none }
 .under-900 #toolbar[data-side=top] { padding-right: 10px }
 .under-900 .separator { margin: 0 5px }
-.under-770 .tab { max-width: min(170px,100%) }
-.under-770.split .tab:not(.selected) { max-width: min(135px,100%) }
-.under-680 #toolbar[data-side=top] .image-tool, .under-680 #toolbar[data-side=top] .quote-tool,
+.under-680 #toolbar[data-side=top] .image-tool,
 .under-680 .caret { display: none }
-.under-590 .history, .under-590 #toolbar[data-side=top] .number-tool, .under-590 #toolbar[data-side=top] .strike-tool,
+.under-680 #toolbar[data-side=top] .number-tool, .under-590 .history, .under-590 #toolbar[data-side=top] [data-action=inline], .under-590 #toolbar[data-side=top] .strike-tool,
 .under-590 #toolbar[data-side=top] .table-tool, .under-475 .crumbs { display: none }
 .under-680 #toolbar[data-side=top] [data-action=cleanup] { display: none }
 .under-590 #toolbar[data-side=top] .separator { margin: 0 3px }
@@ -754,9 +835,8 @@ body.keyboard .inspector-tab[aria-pressed=true]:focus { outline: none; box-shado
 .under-385 #status { padding: 0 3px }
 .under-385 #status button { padding: 0 5px }
 @media(max-width: 960px), (max-height: 710px) {
-  :root { --frame: 7px; --top: 47px }
+  :root { --frame: 7px; --top: 47px; --bar-radius: 10px }
   #sheet { border-radius: 9px }
-  #topbar { border-radius: 10px }
   #status { height: 33px }
 }
 /* On narrow windows the order of the tab groups follows the stacked panes. */
@@ -818,6 +898,19 @@ body.moving-note #workspace { pointer-events: none }
   box-shadow: inset 0 0 0 1.5px var(--accent);
 }
 #navigation .note-target .icon, #navigation .note-target .tree-item, #navigation .note-target .tree-section-title { color: var(--accent-ink) }
+/* Several files selected to move or open together */
+.tree-row.picked { background: var(--accent-soft); color: var(--accent-ink); border-radius: 6px }
+.tree-row.picked .tree-item .icon { color: var(--accent-ink) }
+.pick-bar {
+  position: sticky; top: 0; z-index: 4; display: flex; align-items: center; height: 38px; margin: 0 0 8px;
+  padding: 0 5px 0 12px; border-radius: 8px; background: var(--page-base); box-shadow: var(--control-shadow), 0 0 0 1px var(--accent-line);
+  color: var(--accent-ink); font-size: 12.5px; font-weight: 560;
+}
+.pick-bar > span { flex: 1; min-width: 0 }
+.drag-badge {
+  position: fixed; top: -80px; left: 0; padding: 7px 12px; border-radius: 8px; white-space: nowrap;
+  background: var(--accent); color: var(--on-accent,white); font: 560 12.5px var(--ui);
+}
 .dragging-note .tree-options { display: none }
 .dragging-note .vault-choice { outline: 1px dashed var(--accent-line) }
 .pane.note-target::before, .pane.note-target::after {
@@ -845,6 +938,8 @@ body.moving-note #workspace { pointer-events: none }
   color: var(--soft); font-size: 12px; line-height: 1.5; margin-top: 5px; font-weight: 420; overflow-wrap: anywhere;
   display: -webkit-box; -webkit-line-clamp: 3; -webkit-box-orient: vertical; overflow: hidden;
 }
+.backlink-scope { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--line) }
+.backlink-scope .btn { margin-top: 10px }
 .backlink-match { color: var(--accent-ink); background: var(--accent-soft); border-radius: 4px; font-weight: 540 }
 
 /* Qt WebEngine 5.15 is Chromium 83, which ignores gap in flex boxes (it came in Chromium 84).
@@ -875,26 +970,20 @@ body.moving-note #workspace { pointer-events: none }
 .pane.with-banner > :not(.note-banner) { flex: 1; min-height: 0; height: auto }
 .note-banner {
   flex: none; display: flex; align-items: center; min-height: 38px; padding: 5px 10px 5px 14px;
-  border-bottom: 1px solid var(--line); font-size: 12.3px; color: var(--soft); background: var(--blue-bg);
+  border-bottom: 1px solid var(--line); font-size: 12.3px; color: var(--soft); background: var(--amber-bg);
 }
-.note-banner.locked { background: var(--amber-bg) }
 .banner-text > .icon { flex: none; margin-right: 8px }
-.note-banner.locked > .banner-text > .icon { color: var(--amber) }
-.note-banner.outside > .banner-text > .icon { color: var(--blue) }
+.note-banner > .banner-text > .icon { color: var(--amber) }
 .banner-text { display: flex; align-items: center; min-width: 0; flex: 1; margin-right: 10px }
 .banner-kind { font-weight: 600; color: var(--body); flex: none }
-.banner-kind::after, .banner-path::after { content: '·'; margin: 0 7px; color: var(--muted); font-weight: 400 }
-.banner-path { font-family: var(--mono); font-size: 11.5px; min-width: 0 }
-.banner-state { flex: none; font-weight: 540 }
+.banner-kind::after { content: '·'; margin: 0 7px; color: var(--muted); font-weight: 400 }
 .banner-actions { display: flex; flex: none }
-.banner-actions > * + * { margin-left: 6px }
 .btn.small {
   display: inline-flex; align-items: center; height: 27px; padding: 0 9px; font-size: 12px;
   border: 1px solid var(--stroke); background: var(--raised); color: var(--body); white-space: nowrap;
 }
 .btn.small .icon { margin-right: 5px }
 .btn:disabled { opacity: .55; cursor: default }
-.under-680 .banner-path { display: none }
 .under-590 .note-banner .btn.small .icon { margin-right: 0 }
 .under-590 .note-banner .btn.small .icon ~ * { display: none }
 .denied-view {
@@ -911,6 +1000,10 @@ body.moving-note #workspace { pointer-events: none }
 .status-chip > .icon { margin-right: 5px }
 .status-chip.lock-chip { background: var(--amber-bg); color: var(--amber) }
 .status-chip.single-chip { background: var(--green-bg); color: var(--green) }
+#status .status-action { flex: none; margin-right: 6px; color: var(--soft); background: var(--surface); font-weight: 480 }
+.status-action .icon { margin-right: 5px }
+.under-900 .status-action .icon { margin-right: 0 }
+.under-900 .action-label { display: none }
 .under-590 .status-chip { font-size: 0; padding: 0 6px }
 .under-590 .status-chip > .icon { margin-right: 0 }
 #workspace.single #sidebar, #workspace.single #resize-left { display: none }
@@ -935,6 +1028,4 @@ body.moving-note #workspace { pointer-events: none }
 .check-row { display: flex; align-items: center; margin-top: 16px; font-size: 13px; color: var(--body); cursor: pointer }
 .check-row input { flex: none; width: 15px; height: 15px; margin: 0 9px 0 0; accent-color: var(--accent) }
 .outside-dialog { width: 560px }
-.trusted-folder > .icon { flex: none; color: var(--muted); margin-right: 8px }
-.trusted-folder .setting-label { flex: 1; min-width: 0; font-family: var(--mono); font-size: 11.5px }
 .setting-help { color: var(--muted); font-size: 12.5px; line-height: 1.55 }

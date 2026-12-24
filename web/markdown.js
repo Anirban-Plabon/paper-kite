@@ -48,6 +48,54 @@ export function markEdit(slice,from,to,delimiter) {
   return {from,to,insert:delimiter+text+delimiter,anchor:from+n,head:to+n}
 }
 
+// ==text== is yellow. Another color follows as a comment, which other Markdown readers hide
+// while they still show the highlight.
+export const highlightColors = ['yellow','green','blue','pink','purple']
+const highlightPattern = /==((?:[^=\n]|=(?!=))*)==(?:<!-- (green|blue|pink|purple) -->)?/g
+
+export const allHighlights = text => Array.from(text.matchAll(highlightPattern),match => ({
+  start:match.index, end:match.index+match[0].length, close:match.index+2+match[1].length,
+  color:match[2] || 'yellow', inner:match[1],
+}))
+
+// The highlight that holds a whole selection, as offsets into text.
+export function highlightAt(text,from,to) {
+  return allHighlights(text).find(({start,end}) =>
+    from >= start && to <= end && (from < to || (from > start && from < end))) || null
+}
+
+// Highlight a selection, change its color, or remove the color it already has.
+// Without an insert there is nothing to change: only the selection moves.
+export function highlightEdit(text,from,to,color) {
+  const suffix = color === 'yellow' ? '' : '<!-- '+color+' -->'
+  const found = highlightAt(text,from,to)
+  if (!found) {
+    if (from < to && !text.slice(from,to).trim()) return {anchor:from,head:to}
+    // Take in the rest of any highlight the selection cuts through.
+    if (from < to) for (const match of text.matchAll(highlightPattern)) {
+      const start = match.index, end = start+match[0].length
+      if (start < to && end > from) { from = Math.min(from,start); to = Math.max(to,end) }
+    }
+    const inner = text.slice(from,to).replace(highlightPattern,'$1')
+    return {from,to,insert:'=='+inner+'=='+suffix,anchor:from+2,head:from+2+inner.length}
+  }
+  const {start,end,close,inner} = found
+  if (found.color === color) {
+    // At the end of the marked text, the same color again continues with plain text.
+    if (from === to && inner && from === close) return {anchor:end,head:end}
+    const within = pos => Math.max(start,Math.min(pos,close)-2)
+    return {from:start,to:end,insert:inner,anchor:within(from),head:within(to)}
+  }
+  const within = pos => Math.max(start+2,Math.min(pos,close))
+  return {from:close+2,to:end,insert:suffix,anchor:within(from),head:within(to)}
+}
+
+// The highlights in text left with nothing, or only spaces, to mark.
+export const emptyHighlights = text => Array.from(text.matchAll(highlightPattern)).filter(match => !match[1].trim())
+  .map(match => ({from:match.index,to:match.index+match[0].length,insert:match[1]}))
+
+export const plainHighlights = text => text.replace(highlightPattern,'$1')
+
 export function imageParts(raw) {
   const place = raw.match(trailingAlignment)
   const match = (place ? raw.slice(0,place.index) : raw).match(imagePattern)
@@ -253,7 +301,7 @@ export function scanDocument(text) {
       const level = title ? title[1].length : (lines[i+1][0] === '=' ? 1 : 2)
       contentStart = title?.[0].length || 0
       style = 'h' + level
-      const name = line.slice(contentStart).replace(alignmentPattern,'').replace(/\s+#+\s*$/, '').replace(/[*`~]/g, '').trim()
+      const name = plainHighlights(line.slice(contentStart).replace(alignmentPattern,'')).replace(/\s+#+\s*$/, '').replace(/[*`~]/g, '').trim()
       if (name) headings.push({level, name, position: offsets[i], line: i+1})
     } else if (quote) {
       if (quote[1]) callout = quote[1].toLowerCase()
@@ -417,7 +465,47 @@ export function escapingTarget(note, url) {
   return up.length ? [...up,...parts].join('/') : null
 }
 
-export function rebaseLink(raw, image, oldPath, newPath, files, keepSource=false) {
+// What a link in a note leads to: {kind, path}. Kinds are web, here (the same note), note (in the
+// vault), outside (an absolute path) and missing. Only the vault's own files can be checked.
+export function linkTarget(note, url, files, root='') {
+  if (/^[a-z][\w+.-]+:/i.test(url) && !/^file:/i.test(url)) return {kind:'web',path:url}
+  const absolute = path => /^(?:\/|[A-Za-z]:\/)/.test(path)
+  const outside = absolute(note)
+  let dest
+  try { dest = decodeURIComponent(url.split('#')[0]) } catch { return {kind:'missing',path:url} }
+  if (!dest) return {kind:'here',path:note}
+  if (!outside) {
+    const path = relativeNote(note,url,files)
+    if (path) return {kind:path === note ? 'here' : 'note',path}
+  }
+  root = root.replace(/\\/g,'/').replace(/\/$/,'')
+  if (!outside && !root) return {kind:'missing',path:dest}
+  const file = /^file:/i.test(dest)
+  if (file) dest = dest.replace(/^file:(?:\/\/(?:localhost)?(?=\/))?/i,'').replace(/^\/(?=[A-Za-z]:\/)/,'')
+  if (absolute(dest) ? !outside && !file : dest.includes('\\')) return {kind:'missing',path:dest}
+  const parts = []
+  const start = absolute(dest) ? dest : (outside ? note : root+'/'+note).split('/').slice(0,-1).join('/')+'/'+dest
+  for (const part of start.split('/')) {
+    if (part === '..') parts.pop()
+    else if (part && part !== '.') parts.push(part)
+  }
+  const path = (start.startsWith('/') ? '/' : '')+parts.join('/')
+  if (root && path.startsWith(root+'/')) {
+    const inside = relativeNote('',path.slice(root.length+1).split('/').map(encodeURIComponent).join('/'),files)
+    return inside ? {kind:inside === note ? 'here' : 'note',path:inside} : {kind:'missing',path:path.slice(root.length+1)}
+  }
+  return {kind:path === note ? 'here' : 'outside',path}
+}
+
+// The shortest wiki name that leads from one vault note to another, or null if none does.
+export function wikiName(note, target, files) {
+  const short = target.replace(/\.(md|markdown|mdown)$/i,'')
+  return [short.split('/').pop(),short,target].find(name =>
+    !/[\[\]|#%\n]/.test(name) && relativeNote(note,name,files) === target) || null
+}
+
+// moved maps the old names of files that move in the same step to their new ones.
+export function rebaseLink(raw, image, oldPath, newPath, files, keepSource=false, moved=null) {
   const bracketed = raw.startsWith('<') && raw.endsWith('>')
   const url = bracketed ? raw.slice(1,-1) : raw
   const path = url.split('#')[0]
@@ -438,7 +526,9 @@ export function rebaseLink(raw, image, oldPath, newPath, files, keepSource=false
     if (!/\.(png|jpe?g|webp|bmp|gif)$/i.test(target)) return raw
   } else target = relativeNote(oldPath,path,files) || escapingTarget(oldPath,path)
   if (!target || (target === oldPath && !keepSource)) return raw
-  const next = relativeURL(newPath,target) + url.slice(path.length)
+  const destination = moved?.get(target) || target
+  if (destination !== target && relativeURL(oldPath,target) === relativeURL(newPath,destination)) return raw
+  const next = relativeURL(newPath,destination) + url.slice(path.length)
   return bracketed ? '<' + next + '>' : next
 }
 

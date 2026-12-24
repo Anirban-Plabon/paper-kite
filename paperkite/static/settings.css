@@ -26,6 +26,15 @@
   background: var(--hover); border-radius: 10px; min-width: 0;
 }
 .settings-nav { grid-template-columns: 1fr 1.36fr .85fr .75fr }
+/* One row that unfolds into its specific settings. */
+.expander-toggle { border-radius: 0 }
+.expander-toggle:hover:not(:disabled) { background: transparent }
+.expander-toggle:hover .setting-label { color: var(--accent-ink) }
+.expander-toggle > .icon { flex: none; color: var(--muted); transition: transform .14s }
+.expander.open .expander-toggle > .icon { transform: rotate(180deg) }
+.expander-rows { display: none; margin-bottom: 8px; padding-left: 12px }
+.expander.open .expander-rows,.searching .expander-rows { display: block }
+.expander-rows > .setting-row { padding: 7px 0; min-height: 44px }
 .scope-picker { width: 62%; max-width: 202px }
 /* A switch in a row sits right of its label, like the other controls. */
 .setting-row > .setting-choices { flex: none; width: 56%; min-width: 138px }
@@ -152,7 +161,18 @@ body.keyboard .accent-grid button:focus { outline: 2px solid var(--accent); outl
 }
 .extension-rows { display: none; margin: 4px 0 2px 21px; padding-left: 10px }
 .file-format.open .extension-rows,.searching .extension-rows { display: block }
+.absent { display: none }
+.searching .absent:not([hidden]) { display: grid }
+.searching .file-format.absent:not([hidden]) { display: block }
 .extension-row { height: 32px }
+.extension-name { display: flex; align-items: center; min-width: 0 }
+.extension-note { display: flex; align-items: center; margin-left: 8px; font-size: 11px; color: var(--muted); white-space: nowrap }
+.extension-note .icon { margin: 0 3px 0 7px; color: var(--amber) }
+.more-types { min-height: 44px; border-radius: 0 }
+.more-types:hover:not(:disabled) { background: transparent }
+.more-types:hover .setting-help { color: var(--accent-ink) }
+.more-types .icon { color: var(--muted); transition: transform .14s }
+.more-types.open .icon { transform: rotate(180deg) }
 .extension-row + .extension-row { border-top: 1px dashed var(--line) }
 .extension-row code { justify-self: start; font: 12px var(--mono); padding: 2px 6px; border-radius: 5px; background: var(--base) }
 /* A cell is a plain rounded box: filled when allowed, half filled when only some extensions are. */
@@ -168,6 +188,16 @@ body.keyboard .accent-grid button:focus { outline: 2px solid var(--accent); outl
 }
 .access-cell:focus-visible { outline: 2px solid var(--green); outline-offset: 2px }
 .access-cell:disabled { opacity: .4; cursor: default }
+.setting-value { color: var(--muted); text-align: right; line-height: 1.4 }
+.allowed-item > .icon { flex: none; color: var(--accent-ink); margin-right: 10px }
+.allowed-name { flex: 1; min-width: 0; line-height: 1.45; color: var(--body) }
+.allowed-path { font: 11px/1.5 var(--mono); color: var(--muted) }
+.access-badge {
+  flex: none; margin-left: 8px; padding: 2px 7px; border-radius: 5px; font-size: 11px; font-weight: 520;
+  color: var(--soft); background: var(--line);
+}
+.access-badge.can-edit { color: var(--green); background: var(--green-bg) }
+.allowed-item .untrust { flex: none; margin: 0 -6px 0 4px }
 .narrow .settings-panel { --inset: 10px; --control: 46%; font-size: 12.5px }
 .narrow .setting-choice { font-size: 11.5px }
 .narrow .setting-choice .icon { display: none }
